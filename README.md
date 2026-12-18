@@ -54,7 +54,7 @@ Things to know:
 - **dLive / Avantis**: buses can be mono or stereo and are configured on the desk. OpenMix addresses mono buses 1..n for Mix (Aux), Grp and Mtx; strips for buses you did not create do nothing. The mixer's channel count varies, extra strips are harmless.
 - **GLD** cannot report its state, so faders show what OpenMix last sent. No main-LR or matrix control exists in its protocol.
 - **Qu**: Mix 5-7 are the stereo pairs 5/6, 7/8, 9/10. OpenMix sends a keep-alive every 5 s because the Qu drops idle connections after ~12 s.
-- No EQ for Allen & Heath consoles (the EQ is not in their MIDI protocols).
+- EQ for Allen & Heath: only the **dLive** (128 and 64 in) has EQ in its MIDI protocol: 4 parametric bands (freq, gain, width shown as Q) and a high-pass filter on input channels. It has no EQ on/off, shelf, bypass or low-pass, so those controls are hidden. Gain is limited to +-15 dB. SQ, CQ, Qu, GLD and Avantis have no EQ in their official MIDI documents, so there is no EQ button for them. Console replies to EQ requests are assumed to come back as the same NRPN messages (the document does not spell this out).
 - Unconfirmed guesses (the PDFs are ambiguous): Qu send-assign and pan "other" byte, GLD name/colour layout, SQ matrix master addresses, mute polarity on the CQ. If something moves the wrong way, tell me what you see and the OSC traffic log (hex) in the menu.
 
 ## DiGiCo SD / Quantum (OSC over UDP)
@@ -63,7 +63,8 @@ On the console: Setup > External Control > Yes > add device **DiGiCo iPad**, ent
 In OpenMix choose "DiGiCo SD / Quantum", enter the console IP, set **Console receive port** = the console's Receive port (default 8000) and **Listen port** = the console's Send port (default 9000). Only one OSC device may be active on the console.
 Addresses come from the community command list (not an official DiGiCo spec) and were tested only against a fake console.
 - Inputs: fader (dB), mute, name, pan, aux sends (level/on). Aux/Group: fader, mute, name. Matrix: fader, mute. Snapshots: recall (number box in the menu).
-- No master LR fader, EQ or colours. The list shows aux/group faders as 0-1 (inputs/matrix as dB), so their dB readout is approximate; start OpenMix with `DIGICO_BUS_DB=1` to send dB instead.
+- EQ on input channels: 4 bands (freq, gain, Q, on, bell/shelf on bands 1 and 4) plus high-pass and low-pass filters (no slope). Q is limited to 0.1-0.85 as in the command list. Assumptions: filter "hi" = high-pass (start with `DIGICO_FILTER_SWAP=1` if yours is reversed) and eq_curve 4 = shelf, 1 = bell. No dynamics EQ.
+- No master LR fader or colours. The list shows aux/group faders as 0-1 (inputs/matrix as dB), so their dB readout is approximate; start OpenMix with `DIGICO_BUS_DB=1` to send dB instead.
 - Assumptions: mute 1 = muted, pan 0.5 = centre, snapshot recall via `/Snapshots/Recall_Snapshot/{n}`. Channel counts are presets (48/96/144 inputs); extra strips do nothing. The S-Series uses different channel numbers and is not covered.
 
 ## Midas M32 family and MR12 / MR18 (OSC over UDP)
@@ -71,6 +72,7 @@ Addresses come from the community command list (not an official DiGiCo spec) and
 Choose "Midas M32 / M32R / M32C / M32 Live" (UDP 10023) or "Midas MR18" / "MR12" (UDP 10024), enter the console IP. No console setup is needed beyond the network.
 Faders, mute, names, colours, pan, sends (level/on), main LR and mono, matrix (M32), FX sends (MR), mute groups and scene/snapshot recall.
 The port, /xremote keep-alive and snapshot recall of the X AIR protocol are confirmed from Music Tribe's document. The channel addresses and the fader law (0.75 = 0 dB, 1.0 = +10 dB) are from the widely used unofficial X32 protocol and were NOT re-checked against a document here. Tested only against fake consoles. Midas Pro / Heritage / Venice consoles are not covered (different protocols).
+- EQ (input channels): 4 bands (freq, gain, Q, bell/shelf on bands 1 and 4), EQ on/off and the high-pass filter, using the X32 / X AIR OSC addresses (frequency 20 Hz-20 kHz, gain +-15 dB, Q 0.3-10, high-pass 20-400 Hz). No band bypass, low-pass or slope. The addresses and scaling are from memory of the unofficial X32 protocol, only the fake-console tests were run.
 
 ## QSC TouchMix-16 (unofficial, reverse-engineered)
 
@@ -79,7 +81,8 @@ QSC publishes no control API. This driver follows the community's Touchmix-Reviv
 2. Pick "QSC TouchMix-16" and enter the mixer IP (or `IP:port`). The control port changes after every reboot and is found over mDNS.
 3. **On the mixer, open the Wi-Fi device access settings and allow the client `OpenMix-<your computer name>` with access All.** A new client starts with no rights and the mixer silently ignores its changes.
 - Works: input 1-16 fader, mute, pan, aux 1-6 sends and send mutes; aux 1-6 and main faders; live updates from the mixer.
-- Not available: names, colours, bus/main mutes, stereo inputs, aux 7-10, FX, EQ, scenes, mute groups, meters (their addresses are not confirmed).
+- Not available: names, colours, bus/main mutes, stereo inputs, aux 7-10, FX, scenes, mute groups, meters (their addresses are not confirmed).
+- EQ (inputs 1-16): 4 bands with freq, gain, Q and band on/off, using the parameter IDs and scalings from the Touchmix-Revive notes (freq 20 Hz-20 kHz, gain +-15 dB, Q 0.4-4). No shelf/type, high-pass or low-pass (those IDs are not documented there). The editor shows live changes made after you connect; the band values stored in the mixer at connect time are not read yet, so the curve starts flat until a band is moved.
 - Initial state is read from the mixer's config file on connect; how that file marks values is not confirmed, so if it can't be read, faders show unknown until they move (see the traffic log).
 - Only one session per computer is known to work; close other tools talking to the mixer.
 
@@ -98,7 +101,7 @@ QSC publishes no control API. This driver follows the community's Touchmix-Reviv
 - Not included: dynamics, HA gain, solo/cue, real meters.
 
 ## Mac app
-Prebuilt (unsigned): OpenMix-1.1.0-arm64-mac.zip (Apple Silicon: M1/M2/M3/M4) or OpenMix-1.1.0-mac.zip (Intel).
+Prebuilt (unsigned): OpenMix-1.1.3-arm64-mac.zip (Apple Silicon: M1/M2/M3/M4) or OpenMix-1.1.3-mac.zip (Intel).
 Check yours with:  uname -m   (arm64 = Apple Silicon, x86_64 = Intel)
 1. Unzip, drag OpenMix.app to Applications.
 2. The app is not signed by Apple, so run once in Terminal:
@@ -110,7 +113,7 @@ Build it yourself on a Mac:  npm install  then  npm run dist   (output in dist/)
 Run without packaging:       npm run app
 
 ## Windows app
-Prebuilt (unsigned, 64-bit): OpenMix-1.1.0-win.zip
+Prebuilt (unsigned, 64-bit): OpenMix-1.1.3-win.zip
 1. Right-click the zip > Extract All, put the folder anywhere (e.g. C:\OpenMix).
 2. Double-click OpenMix.exe. Windows SmartScreen may say "Windows protected your PC": click "More info" then "Run anyway".
 3. When Windows Firewall asks, tick "Private networks" and click Allow, otherwise it cannot reach the mixer or serve phones/tablets.

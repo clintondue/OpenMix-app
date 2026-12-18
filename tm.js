@@ -25,7 +25,7 @@ const clientName = () => ('OpenMix-' + String(os.hostname()).replace(/[^A-Za-z0-
 const CLIENT_SUFFIX = 'MicroX16-AndroidTablet';       // the only suffix seen on the wire (from the official app)
 
 const MODELS = {
-  TM16: { proto: 'tm', label: 'QSC TouchMix-16', port: DEFAULT_PORT, eq: false, scene: false, sceneMax: 0, sceneMin: 0, colors: undefined,
+  TM16: { proto: 'tm', label: 'QSC TouchMix-16', port: DEFAULT_PORT, eq: true, eqNoHpf: true, eqNoLpf: true, eqNoBypass: false, eqNoShelf: true, eqNoOn: true, eqNoSlope: true, eqNoBank: true, eqQ: [0.4, 4], eqGain: 15, scene: false, sceneMax: 0, sceneMin: 0, colors: undefined,
     inch: 16, stin: 0, fxrtn: 0, mix: 6, grp: 0, mtrx: 0, fx: 0, st: 1, mg: 0, sendTypes: ['InCh'], panTypes: ['InCh'], nameLen: 8,
     get note() { return 'QSC TouchMix-16 (unofficial, reverse-engineered protocol, TouchMix-16 firmware 3.0.9551 only). On the mixer, put it on your Wi-Fi network, then allow the client "' + clientName() + '" with access All under the Wi-Fi device access settings, otherwise the mixer silently ignores changes. Supported: input fader, mute, pan, aux 1-6 sends and send mutes, aux 1-6 and main faders. No names, colours, bus mutes, scenes or mute groups. The control port is found over mDNS (or type IP:port).'; } },
 };
@@ -34,6 +34,11 @@ const MODELS = {
 const inBase = (n) => 0x013A + (n - 1) * 76;
 const sendBase = (n) => 0x11EB + (n - 1) * 42;
 const auxBase = (a) => 0x0688 + (a - 1) * 187;
+// EQ: input channels, 4 bands, 5 IDs apart from main block +53 (enable, freq, gain, Q). exp 20..20000 Hz, lin -15..+15 dB, exp 0.4..4 Q.
+const eqId = (n, band, p) => inBase(n) + 53 + 5 * (band - 1) + p;                         // p: 0 enable, 1 freq, 2 gain, 3 Q
+const eqFEnc = (hz) => Math.max(0, Math.min(1, Math.log(Math.max(20, hz) / 20) / Math.log(1000))), eqFDec = (x) => 20 * Math.pow(1000, x);
+const eqGEnc = (db) => Math.max(0, Math.min(1, (db + 15) / 30)), eqGDec = (x) => -15 + 30 * x;
+const eqQEnc = (q) => Math.max(0, Math.min(1, Math.log(Math.max(0.4, Math.min(4, q)) / 0.4) / Math.log(10))), eqQDec = (x) => 0.4 * Math.pow(10, x);
 const ids = {
   level: (n) => inBase(n), mute: (n) => inBase(n) + 1, pan: (n) => inBase(n) + 3,
   sendLevel: (n, k) => sendBase(n) + 2 * (k - 1), sendMute: (n, k) => sendBase(n) + 2 * (k - 1) + 1,
@@ -111,6 +116,12 @@ function createDriver(m, typeList) {
       rev.set(ids.sendMute(n, k), { type: 'InCh', ch: n, param: 'sendOn', mix: k });
     }
   }
+  const eqRev = new Map();                          // id -> { ch, band, p }
+  for (let n = 1; n <= nIn; n++) for (let b = 1; b <= 4; b++) for (let p = 0; p < 4; p++) eqRev.set(eqId(n, b, p), { ch: n, band: b, p });
+  const eqEvent = (d, x) => (d.p === 0 ? { eq: true, ch: d.ch, k: `b${d.band}.bypass`, value: x >= 0.5 ? 0 : 1 }
+    : d.p === 1 ? { eq: true, ch: d.ch, k: `b${d.band}.freq`, value: Math.round(eqFDec(x) * 10) }
+    : d.p === 2 ? { eq: true, ch: d.ch, k: `b${d.band}.gain`, value: Math.round(eqGDec(x) * 100) }
+    : { eq: true, ch: d.ch, k: `b${d.band}.q`, value: Math.round(eqQDec(x) * 1000) });
   for (let a = 1; a <= nAux; a++) rev.set(ids.auxFader(a), { type: 'Mix', ch: a, param: 'level' });
   rev.set(ids.mainFader(), { type: 'St', ch: 1, param: 'level' });
   const idOf = (type, ch, param, mix) => {
@@ -147,6 +158,15 @@ function createDriver(m, typeList) {
       else return [];
       return [paramSet([[id, x]])];
     },
+    eqGet: () => [],                                 // state arrives with the mixer's config and live updates
+    eqSet(ch, k, value) {
+      if (!(ch >= 1 && ch <= nIn)) return []; const v = Number(value), r = /^b([1-4])\.(freq|gain|q|bypass)$/.exec(k); if (!r) return [];
+      const b = Number(r[1]);
+      if (r[2] === 'bypass') return [paramSet([[eqId(ch, b, 0), v ? 0 : 1]])];
+      if (r[2] === 'freq') return [paramSet([[eqId(ch, b, 1), Number(eqFEnc(v / 10).toFixed(5))]])];
+      if (r[2] === 'gain') return [paramSet([[eqId(ch, b, 2), Number(eqGEnc(v / 100).toFixed(5))]])];
+      return [paramSet([[eqId(ch, b, 3), Number(eqQEnc(v / 1000).toFixed(5))]])];
+    },
     muteGroup: () => [], muteGroupGet: () => [], scene: () => [],
     parser(onEvent, write, log) {
       let buf = Buffer.alloc(0), gotHello = false, fname = '', chunks = [];
@@ -182,10 +202,10 @@ function createDriver(m, typeList) {
           try {
             if (type === 1 && sub === 3) { if (!gotHello) { gotHello = true; write(helloMsg(clientName(), CLIENT_SUFFIX)); say('mixer hello received, sent ours as ' + clientName()); } }
             else if (type === 3 && sub === 4) onFile(p);
-            else if (type === 4 && sub === 2 && p.length >= 6) { const dsc = rev.get(p.readUInt16LE(0)); if (dsc) onEvent({ ...dsc, value: fromWire(dsc, p.readFloatLE(2)) }); }
+            else if (type === 4 && sub === 2 && p.length >= 6) { const id = p.readUInt16LE(0), dsc = rev.get(id), ed = eqRev.get(id); if (dsc) onEvent({ ...dsc, value: fromWire(dsc, p.readFloatLE(2)) }); else if (ed) onEvent(eqEvent(ed, p.readFloatLE(2))); }
             else if (type === 5 && sub === 1 && p.length >= 6) {
               const count = p.readUInt32LE(0);
-              for (let i = 0; i < count && 6 + 8 * i + 8 <= p.length; i++) { const o = 6 + 8 * i, dsc = rev.get(p.readUInt16LE(o)); if (dsc) onEvent({ ...dsc, value: fromWire(dsc, p.readFloatLE(o + 4)) }); }
+              for (let i = 0; i < count && 6 + 8 * i + 8 <= p.length; i++) { const o = 6 + 8 * i, id = p.readUInt16LE(o), dsc = rev.get(id), ed = eqRev.get(id); if (dsc) onEvent({ ...dsc, value: fromWire(dsc, p.readFloatLE(o + 4)) }); else if (ed) onEvent(eqEvent(ed, p.readFloatLE(o + 4))); }
             }
           } catch (e) { /* skip malformed message */ }
         }

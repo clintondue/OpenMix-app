@@ -494,7 +494,7 @@ function eqNote(){
   const n = $('#eqNote'); if (!n || !S) return;
   const isRcp = S.proto === 'rcp';
   const bank = $('#eqA'), type = $('#eqType'), bankB = $('#eqB');
-  [bank, bankB, type].forEach(e => e.style.display = isRcp ? 'none' : '');
+  [bank, bankB, type].forEach(e => e.style.display = (isRcp || S.eqNoBank) ? 'none' : '');
   if (!S.eqExperimental) { n.style.display = 'none'; return; }
   n.style.display = '';
   if (S.eqProbe === 'ok') { n.className = 'eqnote good'; n.textContent = 'EQ detected: this console answered the EQ commands. Experimental on CL/QL, so verify against the console.'; }
@@ -513,9 +513,10 @@ $('#eqA').onclick = () => eqSend('bank', 0, true);
 $('#eqB').onclick = () => eqSend('bank', 1, true);
 $('#eqType').onchange = (e) => eqSend('type', e.target.value, true);
 
+const eqNodes = () => [...(S && S.eqNoHpf ? [] : ['hp']), 1, 2, 3, 4, ...(S && S.eqNoLpf ? [] : ['lp'])];
 function buildNodeBtns(){
   const box = $('#eqNodes'); box.innerHTML = '';
-  ['hp',1,2,3,4,'lp'].forEach(n => {
+  eqNodes().forEach(n => {
     const b = document.createElement('button'); b.textContent = n==='hp'?'HP':n==='lp'?'LP':n; b.dataset.n = n;
     b.onclick = () => { eqSel = n; eqUI(); eqDraw(); };
     box.appendChild(b);
@@ -539,9 +540,13 @@ function eqUI(){
   const k = selKeys(), isF = eqSel==='hp'||eqSel==='lp';
   $('#eqNodeName').textContent = eqSel==='hp'?'HPF':eqSel==='lp'?'LPF':'Band '+eqSel;
   if (document.activeElement !== $('#eqFreq')) $('#eqFreq').value = +hz(e[k.freq]).toFixed(1);
-  $('#gGain').style.display = $('#gQ').style.display = $('#gByp').style.display = isF ? 'none':'';
-  $('#gSlope').style.display = isF ? '' : 'none';
-  $('#gShelf').style.display = (eqSel===1||eqSel===4) ? '' : 'none';
+  $('#gGain').style.display = $('#gQ').style.display = isF ? 'none':'';
+  $('#gByp').style.display = (isF || S.eqNoBypass) ? 'none':'';
+  $('#eqOn').style.display = S.eqNoOn ? 'none':''; $('#eqLpf').style.display = S.eqNoLpf ? 'none':''; $('#eqHpf').style.display = S.eqNoHpf ? 'none':'';
+  $('#gSlope').style.display = (isF && !S.eqNoSlope) ? '' : 'none';
+  if (S.eqGain) { $('#eqGain').min = -S.eqGain; $('#eqGain').max = S.eqGain; }
+  if (S.eqQ) { $('#eqQ').min = S.eqQ[0]; $('#eqQ').max = S.eqQ[1]; }
+  $('#gShelf').style.display = ((eqSel===1||eqSel===4) && !S.eqNoShelf) ? '' : 'none';
   if (!isF){
     if (document.activeElement !== $('#eqGain')) $('#eqGain').value = +gdb(e[k.gain]).toFixed(2);
     if (document.activeElement !== $('#eqQ')) $('#eqQ').value = +qv(e[k.q]).toFixed(2);
@@ -558,8 +563,8 @@ function eqUI(){
   }
 }
 $('#eqFreq').onchange = (ev) => { const k = selKeys(); eqSend(k.freq, Math.round(Math.max(20,Math.min(20000,Number(ev.target.value)))*10), true); };
-$('#eqGain').onchange = (ev) => { const k = selKeys(); eqSend(k.gain, Math.round(Math.max(-18,Math.min(18,Number(ev.target.value)))*100), true); };
-$('#eqQ').onchange = (ev) => { const k = selKeys(); eqSend(k.q, Math.round(Math.max(0.1,Math.min(16,Number(ev.target.value)))*1000), true); };
+$('#eqGain').onchange = (ev) => { const k = selKeys(); eqSend(k.gain, Math.round(Math.max(-(S.eqGain||18),Math.min((S.eqGain||18),Number(ev.target.value)))*100), true); };
+$('#eqQ').onchange = (ev) => { const k = selKeys(); eqSend(k.q, Math.round(Math.max((S.eqQ||[0.1,16])[0],Math.min((S.eqQ||[0.1,16])[1],Number(ev.target.value)))*1000), true); };
 $('#eqByp').onclick = () => { const k = selKeys(); eqSend(k.byp, E()[k.byp]?0:1, true); };
 $('#eqShelf').onclick = () => { const key = eqSel===1?'lowShelf':'highShelf'; eqSend(key, E()[key]?0:1, true); };
 $('#eqReset').onclick = () => { const k = selKeys(); if (eqSel==='hp'||eqSel==='lp') eqSend(k.on, 0, true); else { eqSend(k.gain, 0, true); eqSend(k.q, 1000, true); } };
@@ -625,7 +630,7 @@ function eqDraw(){
   cx.strokeStyle = on ? '#58e04a' : '#667'; cx.lineWidth = 3; cx.stroke();
   cx.lineTo(W-12,y0); cx.lineTo(44,y0); cx.closePath(); cx.fillStyle = on ? 'rgba(60,200,40,.35)' : 'rgba(120,120,140,.2)'; cx.fill();
   // nodes
-  ['hp',1,2,3,4,'lp'].forEach(n => {
+  eqNodes().forEach(n => {
     const [x,y] = nodePos(n), sel = String(n)===String(eqSel);
     const off = n==='hp' ? !e['hpf.on'] : n==='lp' ? !e['lpf.on'] : !!e[`b${n}.bypass`];
     cx.beginPath(); cx.arc(x,y,sel?17:14,0,7); cx.fillStyle = off ? '#5b626b' : '#f2f2f2'; cx.fill();
@@ -636,7 +641,7 @@ function eqDraw(){
 function evPos(ev){ const r = cv.getBoundingClientRect(); return [ev.clientX-r.left, ev.clientY-r.top]; }
 cv.addEventListener('pointerdown', (ev) => {
   const [px,py] = evPos(ev); let best=null, bd=1e9;
-  ['hp',1,2,3,4,'lp'].forEach(n => { const [x,y]=nodePos(n); const d=Math.hypot(x-px,y-py); if (d<bd){bd=d;best=n;} });
+  eqNodes().forEach(n => { const [x,y]=nodePos(n); const d=Math.hypot(x-px,y-py); if (d<bd){bd=d;best=n;} });
   if (bd > 28) return;
   eqSel = best; eqDrag = best; cv.setPointerCapture(ev.pointerId);
   // touching a disabled filter node enables it
@@ -659,7 +664,7 @@ const eqEnd = () => { if (eqDrag!==null){ eqDrag=null; flush(); } };
 cv.addEventListener('pointerup', eqEnd); cv.addEventListener('pointercancel', eqEnd);
 cv.addEventListener('wheel', (ev) => { // wheel over a band changes Q
   if (typeof eqSel!=='number') return; ev.preventDefault();
-  const k = selKeys(); const q = Math.max(100, Math.min(16000, E()[k.q]*(ev.deltaY<0?1.1:1/1.1)));
+  const k = selKeys(); const q = Math.max((S.eqQ||[0.1,16])[0]*1000, Math.min((S.eqQ||[0.1,16])[1]*1000, E()[k.q]*(ev.deltaY<0?1.1:1/1.1)));
   eqSend(k.q, Math.round(q), false);
 }, { passive:false });
 

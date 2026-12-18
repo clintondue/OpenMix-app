@@ -150,12 +150,14 @@ function applyEq(ch, k, value) {
 function setEq(ch, k, value) {
   const p = eqPath(k); if (!p || !state.eq[ch]) return;
   applyEq(ch, k, value);
+  if (mode === 'real' && (isDigico() || isMidi()) && driver && driver.eqSet) { queueMidi(driver.eqSet(ch, k, state.eq[ch][k]), true); return; }
   if (mode === 'real' && !(isRcp() && eqProbe === 'unsupported')) {
     emit('set', p[0], ch, p[2], p[1], state.eq[ch][k]);
     if (k === 'bank') requestEq(ch); // bands differ per bank
   }
 }
 function requestEq(ch) {
+  if ((isDigico() || isMidi()) && driver && driver.eqGet) { queueMidi(driver.eqGet(ch), false); return; }
   for (const k in state.eq[ch]) { const p = eqPath(k); if (p) emit('get', p[0], ch, p[2]); }
 }
 
@@ -431,6 +433,7 @@ function connectReal(ip) {
   broadcast({ t: 'init', ...fullInit() });
 }
 function onMidiEvent(ev) {
+  if (ev.eq) { if (state.eq[ev.ch]) applyEq(ev.ch, ev.k, ev.value); return; }
   if (ev.mg) { if (ev.mg >= 1 && ev.mg <= MUTE_GROUPS) { state.mg[ev.mg - 1] = ev.value ? 1 : 0; broadcast({ t: 'mg', g: ev.mg, value: state.mg[ev.mg - 1] }); } return; }
   applyLocal(ev.type, ev.ch, ev.param, ev.mix, ev.value, true);
 }
@@ -496,7 +499,7 @@ function setModel(name) {
 }
 
 function fullInit() {
-  return { sceneMax: MODELS[modelName].sceneMax, model: modelName, models: Object.fromEntries(Object.entries(MODELS).map(([k, v]) => [k, v.label])), brands: BRANDS, types: TYPES, mixes: MIXES, muteGroups: MUTE_GROUPS, colors: MODELS[modelName].colors || COLORS, eqSupported: MODELS[modelName].eq !== false, eqExperimental: MODELS[modelName].eq === 'experimental', eqProbe: (isRcp() && mode === 'real') ? eqProbe : (isRcp() ? 'sim' : 'ok'), proto: MODELS[modelName].proto || 'osc', note: MODELS[modelName].note || '', writeOnly: !!MODELS[modelName].writeOnly, midiCh: midiBase, midiChEditable: MODELS[modelName].midiChEditable !== false, sceneMax: MODELS[modelName].sceneMax, sceneMin: isMidi() ? 1 : (MODELS[modelName].sceneMin || 0), ports: !!MODELS[modelName].ports, sendPort: dgSend, listenPort: dgListen, state, mode, host, appendY: APPEND_Y };
+  return { sceneMax: MODELS[modelName].sceneMax, model: modelName, models: Object.fromEntries(Object.entries(MODELS).map(([k, v]) => [k, v.label])), brands: BRANDS, types: TYPES, mixes: MIXES, muteGroups: MUTE_GROUPS, colors: MODELS[modelName].colors || COLORS, eqSupported: MODELS[modelName].eq !== false, eqExperimental: MODELS[modelName].eq === 'experimental', eqNoBank: !!MODELS[modelName].eqNoBank, eqNoOn: !!MODELS[modelName].eqNoOn, eqNoShelf: !!MODELS[modelName].eqNoShelf, eqNoBypass: !!MODELS[modelName].eqNoBypass, eqNoLpf: !!MODELS[modelName].eqNoLpf, eqNoHpf: !!MODELS[modelName].eqNoHpf, eqGain: MODELS[modelName].eqGain || 18, eqNoSlope: !!MODELS[modelName].eqNoSlope, eqQ: MODELS[modelName].eqQ || [0.1, 16], eqProbe: (isRcp() && mode === 'real') ? eqProbe : (isRcp() ? 'sim' : 'ok'), proto: MODELS[modelName].proto || 'osc', note: MODELS[modelName].note || '', writeOnly: !!MODELS[modelName].writeOnly, midiCh: midiBase, midiChEditable: MODELS[modelName].midiChEditable !== false, sceneMax: MODELS[modelName].sceneMax, sceneMin: isMidi() ? 1 : (MODELS[modelName].sceneMin || 0), ports: !!MODELS[modelName].ports, sendPort: dgSend, listenPort: dgListen, state, mode, host, appendY: APPEND_Y };
 }
 
 // ---------- Simulator meters ----------

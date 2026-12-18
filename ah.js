@@ -75,6 +75,14 @@ function makeParser(fire, onNrpn, onNote, onSysex) {
   };
 }
 
+// ---- dLive parametric EQ (NRPN 1A-29 per band: type, freq, width, gain; HPF 30/31). Raw units as the OpenMix EQ editor: freq Hz*10, gain dB*100, q Q*1000.
+const DL_WIDTH = [1.5, 1.4, 1.3, 1.2, 1.1, 1, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 2 / 3, 0.6, 0.55, 0.5, 0.45, 0.4, 1 / 3, 0.3, 0.25, 0.2, 1 / 6, 0.13, 1 / 9];
+const widthToQ = (bw) => Math.sqrt(Math.pow(2, bw)) / (Math.pow(2, bw) - 1);
+const DL_Q = DL_WIDTH.map(widthToQ);                                      // Q of each width step (0.67 .. 12.9)
+const dlFreqEnc = (hz, den) => Math.max(0, Math.min(127, Math.floor(127 * ((4608 * Math.log2(Math.max(20, hz) / 4)) - 10699) / den + 0.01)));
+const dlFreqDec = (v, den) => 4 * Math.pow(2, ((v + 0.5) / 127 * den + 10699) / 4608);
+const dlQEnc = (q) => { let b = 0; DL_Q.forEach((x, i) => { if (Math.abs(x - q) < Math.abs(DL_Q[b] - q)) b = i; }); return b; };
+
 // =========================================================================================
 // SQ and CQ
 // =========================================================================================
@@ -257,6 +265,26 @@ function levelDriver(m, N) {
       }
       return [];
     },
+    // EQ (dLive input channels only; the dLive protocol has no EQ on/off, shelf/bypass or low-pass)
+    eqGet(ch) {
+      const s = strip('InCh', ch); if (!s || ro || m.family !== 'dlive') return [];
+      const out = [];
+      for (let b = 0; b < 4; b++) for (const o of [1, 2, 3]) out.push(sysex(HDR_AH, [s.n, 0x05, 0x0B, 0x1A + b * 4 + o, s.c]));
+      out.push(sysex(HDR_AH, [s.n, 0x05, 0x0B, 0x30, s.c]), sysex(HDR_AH, [s.n, 0x05, 0x0B, 0x31, s.c]));
+      return out;
+    },
+    eqSet(ch, k, value) {
+      const s = strip('InCh', ch); if (!s || m.family !== 'dlive') return []; const v = Number(value); let r;
+      if (k === 'hpf.on') return [nrpn7(s.n, s.c, 0x31, v ? 0x7F : 0x3F)];
+      if (k === 'hpf.freq') return [nrpn7(s.n, s.c, 0x30, dlFreqEnc(v / 10, 41314))];
+      if ((r = /^b([1-4])\.(freq|gain|q)$/.exec(k))) {
+        const base = 0x1A + (Number(r[1]) - 1) * 4;
+        if (r[2] === 'freq') return [nrpn7(s.n, s.c, base + 1, dlFreqEnc(v / 10, 45922))];
+        if (r[2] === 'q') return [nrpn7(s.n, s.c, base + 2, dlQEnc(v / 1000))];
+        return [nrpn7(s.n, s.c, base + 3, Math.max(0, Math.min(126, Math.round((Math.max(-15, Math.min(15, v / 100)) + 15) * 126 / 30))))];
+      }
+      return [];
+    },
     muteGroup(g, on) { const s = mgStrip(g); return s ? [noteMsg(s.n, s.c, on ? 0x7F : 0x3F)] : []; },
     muteGroupGet(g) { const s = mgStrip(g); return s && !ro ? [sysex(HDR_AH, [s.n, 0x05, 0x09, s.c])] : []; },
     scene(n) {
@@ -267,7 +295,19 @@ function levelDriver(m, N) {
     parser(onEvent) {
       const mgOf = new Map(); for (let g = 1; g <= m.mg; g++) { const s = mgStrip(g); mgOf.set(`${s.n}:${s.c}`, g); }
       return makeParser('06', (chn, ch, lsb, v) => {
-        const d = rev.get(`${chn}:${ch}`); if (d && lsb === 0x17) onEvent({ ...d, param: 'level', value: decLin(v) });
+        const d = rev.get(`${chn}:${ch}`);
+        if (d && lsb === 0x17) onEvent({ ...d, param: 'level', value: decLin(v) });
+        else if (d && d.type === 'InCh' && m.family === 'dlive') {
+          const ev = (k, value) => onEvent({ eq: true, ch: d.ch, k, value });
+          if (lsb === 0x31) ev('hpf.on', v >= 0x40 ? 1 : 0);
+          else if (lsb === 0x30) ev('hpf.freq', Math.round(dlFreqDec(v, 41314) * 10));
+          else if (lsb >= 0x1A && lsb <= 0x29) {
+            const b = Math.floor((lsb - 0x1A) / 4) + 1, o = (lsb - 0x1A) % 4;
+            if (o === 1) ev(`b${b}.freq`, Math.round(dlFreqDec(v, 45922) * 10));
+            else if (o === 2) ev(`b${b}.q`, Math.round(DL_Q[Math.min(24, v)] * 1000));
+            else if (o === 3) ev(`b${b}.gain`, Math.round((v * 30 / 126 - 15) * 100));
+          }
+        }
       }, (chn, note, vel) => {
         if (vel === 0) return;
         const key = `${chn}:${note}`;
@@ -316,6 +356,7 @@ const MODELS = {
     layout: { InCh: { off: 0, base: 0x20 }, FxRtnCh: { off: 0, base: 0x08 }, Mix: { off: 0, base: 0x60 } }, mgLayout: { off: 0, base: 0 },
     note: 'GLD: the console cannot report its state, so OpenMix is WRITE-ONLY. Fader positions shown here are what OpenMix last sent, not what the desk is doing. Set Setup > Control > MIDI to the same MIDI channel. No main LR / matrix control in the protocol.' },
 };
+for (const k of ['DLIVE', 'DLIVE64']) Object.assign(MODELS[k], { eq: true, eqNoOn: true, eqNoShelf: true, eqNoBypass: true, eqNoLpf: true, eqNoBank: true, eqNoSlope: true, eqQ: [0.67, 12.9], eqGain: 15 });
 for (const k of ['QU24', 'QU32', 'DLIVE64']) if (!MODELS[k].note) MODELS[k].note = MODELS[k === 'DLIVE64' ? 'DLIVE' : 'QU16'].note;
 
 function createDriver(model, midiCh1, typeList) {
