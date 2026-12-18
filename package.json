@@ -8,7 +8,8 @@
     "app": "electron .",
     "dist": "electron-builder --mac --publish never",
     "dist:zip": "electron-builder --mac zip --publish never",
-    "dist:win": "electron-builder --win --publish never"
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --arm64 --x64 --publish never"
   },
   "keywords": [],
   "author": "OpenMix",
