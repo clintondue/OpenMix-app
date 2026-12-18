@@ -1,10 +1,11 @@
-# OpenMix – StageMix-style remote for Yamaha DM3 / DM5 / DM7 / CL / QL
+# OpenMix – StageMix-style remote for Yamaha DM3 / DM5 / DM7 / CL / QL Allen & Heath SQ / CQ / Qu / Avantis / dLive / GLD DiGiCo SD / Quantum and Midas M32 / MR18 / MR12 and QSC TouchMix-16
 
 Browser UI -> small Node bridge -> mixer.
 - DM3 / DM5 / DM7: OSC over UDP 49900 (official Yamaha specs).
 - CL / QL: RCP text protocol over TCP 49280 (community-documented; Yamaha publishes no spec for these).
 
 ## Run
+In the menu, pick the **brand** first, then the **console**.
     npm install
     node server.js                       # simulator, no mixer needed
     MIXER_IP=192.168.1.50 node server.js # or connect at startup
@@ -33,6 +34,58 @@ Scene recall differs: DM3 uses an integer, DM5/DM7 a string like "4.00" (0-499),
 - Command syntax comes from community documentation (BrenekH/yamaha-rcp-docs, QLMix), mostly tested on TF/QL5.
   Label colour names on CL/QL are unverified; the colour list is limited to the common names.
 
+## Allen & Heath consoles (MIDI over TCP, port 51325)
+
+Pick the console in the menu, enter its IP, and set the **MIDI channel** to the one configured on the desk
+(SQ: Utility > General > MIDI; Avantis/dLive: Utility > Control > MIDI; Qu/GLD: Setup > Control > MIDI). CQ is fixed to channel 1.
+Built from Allen & Heath's published MIDI protocol PDFs. **None of it has been tested on a real console.**
+
+| Console | Faders / mute | Pan | Sends to mixes | Names / colours | Scenes | Reads state back |
+|---|---|---|---|---|---|---|
+| SQ-5/6/7 | yes | inputs, FX return | level + assign (Aux 1-12) | no (kept in OpenMix only) | no | yes |
+| CQ | yes | inputs, ST IN | level (Out 1-6) | no | no | yes (reply format undocumented) |
+| Qu-16/24/32 | yes | inputs, ST IN, FX | level + assign (7 mixes) | names only | no | state dump on connect |
+| Avantis | yes | no | level + assign | names + colours | yes | yes |
+| dLive | yes | no | level + assign | names + colours | yes | yes |
+| GLD | yes | no | level only | names + colours (unconfirmed layout) | yes | **no, write-only** |
+
+Things to know:
+- **SQ / CQ**: set the fader law to **Audio Taper**, otherwise faders land at the wrong dB. SQ/CQ allow few network MIDI clients (CQ and Qu: only one), so close other apps (e.g. the manufacturer's app) first.
+- **dLive / Avantis**: buses can be mono or stereo and are configured on the desk. OpenMix addresses mono buses 1..n for Mix (Aux), Grp and Mtx; strips for buses you did not create do nothing. The mixer's channel count varies, extra strips are harmless.
+- **GLD** cannot report its state, so faders show what OpenMix last sent. No main-LR or matrix control exists in its protocol.
+- **Qu**: Mix 5-7 are the stereo pairs 5/6, 7/8, 9/10. OpenMix sends a keep-alive every 5 s because the Qu drops idle connections after ~12 s.
+- No EQ for Allen & Heath consoles (the EQ is not in their MIDI protocols).
+- Unconfirmed guesses (the PDFs are ambiguous): Qu send-assign and pan "other" byte, GLD name/colour layout, SQ matrix master addresses, mute polarity on the CQ. If something moves the wrong way, tell me what you see and the OSC traffic log (hex) in the menu.
+
+## DiGiCo SD / Quantum (OSC over UDP)
+
+On the console: Setup > External Control > Yes > add device **DiGiCo iPad**, enter the IP of the computer running OpenMix, and pick Send/Receive ports.
+In OpenMix choose "DiGiCo SD / Quantum", enter the console IP, set **Console receive port** = the console's Receive port (default 8000) and **Listen port** = the console's Send port (default 9000). Only one OSC device may be active on the console.
+Addresses come from the community command list (not an official DiGiCo spec) and were tested only against a fake console.
+- Inputs: fader (dB), mute, name, pan, aux sends (level/on). Aux/Group: fader, mute, name. Matrix: fader, mute. Snapshots: recall (number box in the menu).
+- No master LR fader, EQ or colours. The list shows aux/group faders as 0-1 (inputs/matrix as dB), so their dB readout is approximate; start OpenMix with `DIGICO_BUS_DB=1` to send dB instead.
+- Assumptions: mute 1 = muted, pan 0.5 = centre, snapshot recall via `/Snapshots/Recall_Snapshot/{n}`. Channel counts are presets (48/96/144 inputs); extra strips do nothing. The S-Series uses different channel numbers and is not covered.
+
+## Midas M32 family and MR12 / MR18 (OSC over UDP)
+
+Choose "Midas M32 / M32R / M32C / M32 Live" (UDP 10023) or "Midas MR18" / "MR12" (UDP 10024), enter the console IP. No console setup is needed beyond the network.
+Faders, mute, names, colours, pan, sends (level/on), main LR and mono, matrix (M32), FX sends (MR), mute groups and scene/snapshot recall.
+The port, /xremote keep-alive and snapshot recall of the X AIR protocol are confirmed from Music Tribe's document. The channel addresses and the fader law (0.75 = 0 dB, 1.0 = +10 dB) are from the widely used unofficial X32 protocol and were NOT re-checked against a document here. Tested only against fake consoles. Midas Pro / Heritage / Venice consoles are not covered (different protocols).
+
+## QSC TouchMix-16 (unofficial, reverse-engineered)
+
+QSC publishes no control API. This driver follows the community's Touchmix-Revive protocol notes (TouchMix-16, firmware 3.0.9551), implemented from scratch. It is unofficial, not tested on a real mixer, and a firmware update may break it.
+1. Put the mixer on your Wi-Fi/router (network settings: join a network instead of creating one).
+2. Pick "QSC TouchMix-16" and enter the mixer IP (or `IP:port`). The control port changes after every reboot and is found over mDNS.
+3. **On the mixer, open the Wi-Fi device access settings and allow the client `OpenMix-<your computer name>` with access All.** A new client starts with no rights and the mixer silently ignores its changes.
+- Works: input 1-16 fader, mute, pan, aux 1-6 sends and send mutes; aux 1-6 and main faders; live updates from the mixer.
+- Not available: names, colours, bus/main mutes, stereo inputs, aux 7-10, FX, EQ, scenes, mute groups, meters (their addresses are not confirmed).
+- Initial state is read from the mixer's config file on connect; how that file marks values is not confirmed, so if it can't be read, faders show unknown until they move (see the traffic log).
+- Only one session per computer is known to work; close other tools talking to the mixer.
+
+## Not supported
+- **QSC TouchMix-8 / TouchMix-30**: QSC states TouchMix has no API; only the TouchMix-16 is covered (below).
+
 ## Notes
 - Channel counts come from the MODELS table at the top of server.js; add your console there.
 - DM3 spec writes addresses as .../<X>/<Y> (Y=1 when unused). If your console wants a single index, run with OSC_APPEND_Y=0.
@@ -44,43 +97,23 @@ Scene recall differs: DM3 uses an integer, DM5/DM7 a string like "4.00" (0-499),
 - Unconfirmed spec details: band "Bypass" is treated as 1 = bypassed; gain is read as dB/100 (+/-18 dB).
 - Not included: dynamics, HA gain, solo/cue, real meters.
 
-## Download the ready-made apps (in the `installers/` folder)
-GitHub does not accept single files over 100 MB, so each app is stored in two parts. Download both parts of the one you need
-(open the file on GitHub and click the download icon), put them in one folder, then join them:
+## Mac app
+Prebuilt (unsigned): OpenMix-1.1.0-arm64-mac.zip (Apple Silicon: M1/M2/M3/M4) or OpenMix-1.1.0-mac.zip (Intel).
+Check yours with:  uname -m   (arm64 = Apple Silicon, x86_64 = Intel)
+1. Unzip, drag OpenMix.app to Applications.
+2. The app is not signed by Apple, so run once in Terminal:
+       xattr -cr /Applications/OpenMix.app
+       codesign --force --deep --sign - /Applications/OpenMix.app
+3. Open it. Allow "local network" access when macOS asks, or it cannot reach the mixer.
+Menu: OpenMix > "Phone / tablet address..." shows the address to open on an iPad or phone.
+Build it yourself on a Mac:  npm install  then  npm run dist   (output in dist/)
+Run without packaging:       npm run app
 
-**Mac (Apple Silicon M1-M4, `uname -m` shows arm64)**
+## Windows app
+Prebuilt (unsigned, 64-bit): OpenMix-1.1.0-win.zip
+1. Right-click the zip > Extract All, put the folder anywhere (e.g. C:\OpenMix).
+2. Double-click OpenMix.exe. Windows SmartScreen may say "Windows protected your PC": click "More info" then "Run anyway".
+3. When Windows Firewall asks, tick "Private networks" and click Allow, otherwise it cannot reach the mixer or serve phones/tablets.
+Menu: OpenMix > "Phone / tablet address..." (Ctrl+Shift+A).
+Make a proper installer (.exe) on a Windows PC:  npm install  then  npm run dist:win   (output in dist/)
 
-    cat OpenMix-1.0.0-arm64-mac.zip.part1 OpenMix-1.0.0-arm64-mac.zip.part2 > OpenMix-1.0.0-arm64-mac.zip
-
-**Mac (Intel, `uname -m` shows x86_64)**
-
-    cat OpenMix-1.0.0-mac.zip.part1 OpenMix-1.0.0-mac.zip.part2 > OpenMix-1.0.0-mac.zip
-
-**Windows (64-bit)**, in Command Prompt:
-
-    copy /b OpenMix-1.0.0-win.zip.part1+OpenMix-1.0.0-win.zip.part2 OpenMix-1.0.0-win.zip
-
-Then unzip. Optional check: `shasum -a 256 <file>.zip` (Mac) or `certutil -hashfile <file>.zip SHA256` (Windows) should match `installers/SHA256SUMS.txt`.
-First-run steps (unsigned apps) are below.
-
-## Installers (Mac and Windows)
-GitHub builds the apps for you (`.github/workflows/build.yml`), so you do not need a Mac or a Windows PC to make them.
-- **Make a release:** `git tag v1.0.0` then `git push origin v1.0.0`. After a few minutes the installers appear under
-  the repository's **Releases** page (a `.dmg` for Mac, a setup `.exe` for Windows, plus zips).
-- **Just test a build:** Actions tab > "Build installers" > Run workflow, then download the files from the finished run.
-
-### Mac
-Apple Silicon (M1-M4): the `arm64` dmg/zip. Intel: the one without `arm64`. Check yours with `uname -m`.
-The app is not signed by Apple, so after dragging it to Applications run once in Terminal:
-
-    xattr -cr /Applications/OpenMix.app
-    codesign --force --deep --sign - /Applications/OpenMix.app
-
-Open it and allow "local network" access when macOS asks.
-
-### Windows
-Run the setup `.exe` (or unzip the zip and run OpenMix.exe). If SmartScreen says "Windows protected your PC", click
-"More info" then "Run anyway". Allow **Private networks** when Windows Firewall asks.
-
-The menu item **OpenMix > Phone / tablet address** shows what to open on an iPad or phone.
-Build locally: `npm install`, then `npm run dist:mac` (on a Mac) or `npm run dist:win` (on Windows). Run unpackaged: `npm run app`.
