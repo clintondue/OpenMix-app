@@ -98,7 +98,7 @@ QSC publishes no control API. This driver follows the community's Touchmix-Reviv
 - Not included: dynamics, HA gain, solo/cue, real meters.
 
 ## Mac app
-Prebuilt (unsigned): OpenMix-1.0.0-arm64-mac.zip (Apple Silicon: M1/M2/M3/M4) or OpenMix-1.0.0-mac.zip (Intel).
+Prebuilt (unsigned): OpenMix-1.1.0-arm64-mac.zip (Apple Silicon: M1/M2/M3/M4) or OpenMix-1.1.0-mac.zip (Intel).
 Check yours with:  uname -m   (arm64 = Apple Silicon, x86_64 = Intel)
 1. Unzip, drag OpenMix.app to Applications.
 2. The app is not signed by Apple, so run once in Terminal:
@@ -110,7 +110,7 @@ Build it yourself on a Mac:  npm install  then  npm run dist   (output in dist/)
 Run without packaging:       npm run app
 
 ## Windows app
-Prebuilt (unsigned, 64-bit): OpenMix-1.0.0-win.zip
+Prebuilt (unsigned, 64-bit): OpenMix-1.1.0-win.zip
 1. Right-click the zip > Extract All, put the folder anywhere (e.g. C:\OpenMix).
 2. Double-click OpenMix.exe. Windows SmartScreen may say "Windows protected your PC": click "More info" then "Run anyway".
 3. When Windows Firewall asks, tick "Private networks" and click Allow, otherwise it cannot reach the mixer or serve phones/tablets.
