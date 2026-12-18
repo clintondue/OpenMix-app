@@ -1,0 +1,76 @@
+{
+  "name": "openmix",
+  "version": "1.0.0",
+  "description": "StageMix-style remote for Yamaha DM and CL/QL consoles",
+  "main": "main.js",
+  "scripts": {
+    "start": "node server.js",
+    "app": "electron .",
+    "dist": "electron-builder --mac --publish never",
+    "dist:zip": "electron-builder --mac zip --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --arm64 --x64 --publish never"
+  },
+  "keywords": [],
+  "author": "OpenMix",
+  "license": "ISC",
+  "dependencies": {
+    "ws": "^8.23.3"
+  },
+  "productName": "OpenMix",
+  "build": {
+    "appId": "com.openmix.app",
+    "productName": "OpenMix",
+    "files": [
+      "main.js",
+      "server.js",
+      "public/**/*",
+      "package.json",
+      "node_modules/**/*",
+      "!node_modules/.cache"
+    ],
+    "mac": {
+      "category": "public.app-category.music",
+      "icon": "build/icon.png",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": null,
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "OpenMix connects to your mixing console over the local network."
+      }
+    },
+    "dmg": {
+      "title": "OpenMix"
+    },
+    "publish": null,
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}
