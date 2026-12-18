@@ -14,13 +14,15 @@ const dbToPos = (db) => { if (db <= STOPS[0][1]) return 0; for (let i = 1; i < S
 const posToDb = (p) => { p = Math.max(0, Math.min(1, p)); for (let i = 1; i < STOPS.length; i++) { const [p1, d1] = STOPS[i], [p0, d0] = STOPS[i - 1]; if (p <= p1) return d0 + (d1 - d0) * (p - p0) / (p1 - p0); } return 10; };
 
 // The command list gives aux/group faders as 0.0-1.0 (inputs and matrix as dB). Set DIGICO_BUS_DB=1 if your console takes dB there.
+// The list names the filters hi_filter / lo_filter. Taken as hi = high-pass (HPF), lo = low-pass (LPF); set DIGICO_FILTER_SWAP=1 if your console is the other way round.
+const FILTER_SWAP = process.env.DIGICO_FILTER_SWAP === '1';
 const BUS_DB = process.env.DIGICO_BUS_DB === '1';
 
 const BASES = { InCh: 'Input_Channels', Mix: 'Aux_Outputs', Grp: 'Group_Outputs', Mtrx: 'Matrix_Outputs' };
 const NORM = { Mix: !BUS_DB, Grp: !BUS_DB };                       // faders that use 0..1
 const NAME = { InCh: 'Channel_Input/name', Mix: 'Buss_Trim/name', Grp: 'Buss_Trim/name' };
 
-const DG_BASE = { proto: 'digico', eq: false, scene: 'digico', sceneMax: 999, sceneMin: 0, fx: 0, stin: 0, fxrtn: 0, st: 0, mg: 0,
+const DG_BASE = { proto: 'digico', eq: true, eqNoBank: true, eqNoSlope: true, eqQ: [0.1, 0.85], scene: 'digico', sceneMax: 999, sceneMin: 0, fx: 0, stin: 0, fxrtn: 0, st: 0, mg: 0,
   sendTypes: ['InCh'], panTypes: ['InCh'], nameLen: 8, ports: true, defaultSendPort: 8000, defaultListenPort: 9000,
   note: 'DiGiCo SD / Quantum: on the console go to Setup > External Control, set it to Yes, add a "DiGiCo iPad" device, enter THIS computer\'s IP and choose its Send/Receive ports. Here, "Console receive port" = the console\'s Receive port, "Listen port" = the console\'s Send port. Only one OSC device can be active. The console has no master LR fader in OSC. Aux/group faders are 0-1 in the command list, so their dB readout is approximate (set DIGICO_BUS_DB=1 to send dB instead). Mute: 1 = muted (assumed). Colours stay in OpenMix only.' };
 const MODELS = {
@@ -69,6 +71,31 @@ function createDriver(m) {
       else return [];
       return [[p[0], p[1], v]];
     },
+    // ---- EQ (input channels): 4 bands + hi/lo filters. State keys match the OpenMix EQ editor (freq = Hz*10, gain = dB*100, q = Q*1000).
+    eqGet(ch) {
+      if (!(ch >= 1 && ch <= m.inch)) return [];
+      const b = `/Input_Channels/${ch}`, out = [[`${b}/EQ/eq_in/?`], [`${b}/Filters/hi_filter_in/?`], [`${b}/Filters/hi_filter_freq/?`], [`${b}/Filters/lo_filter_in/?`], [`${b}/Filters/lo_filter_freq/?`]];
+      for (let n = 1; n <= 4; n++) for (const p of ['on', 'freq', 'gain', 'Q', 'curve']) out.push([`${b}/EQ/eq_${p}_${n}/?`]);
+      return out;
+    },
+    eqSet(ch, k, value) {
+      if (!(ch >= 1 && ch <= m.inch)) return [];
+      const b = `/Input_Channels/${ch}`, v = Number(value), cl = (x, lo, hi) => Math.max(lo, Math.min(hi, x)); let r;
+      if (k === 'on') return [[`${b}/EQ/eq_in`, 'f', v ? 1 : 0]];
+      if ((r = /^(hpf|lpf)\.(on|freq)$/.exec(k))) {
+        const nm = (r[1] === 'hpf') !== FILTER_SWAP ? 'hi' : 'lo';
+        return r[2] === 'on' ? [[`${b}/Filters/${nm}_filter_in`, 'f', v ? 1 : 0]] : [[`${b}/Filters/${nm}_filter_freq`, 'f', cl(v / 10, 20, 20000)]];
+      }
+      if (k === 'lowShelf' || k === 'highShelf') return [[`${b}/EQ/eq_curve_${k === 'lowShelf' ? 1 : 4}`, 'f', v ? 4 : 1]];
+      if ((r = /^b([1-4])\.(freq|gain|q|bypass)$/.exec(k))) {
+        const n = r[1];
+        if (r[2] === 'freq') return [[`${b}/EQ/eq_freq_${n}`, 'f', cl(v / 10, 20, 20000)]];
+        if (r[2] === 'gain') return [[`${b}/EQ/eq_gain_${n}`, 'f', cl(v / 100, -18, 18)]];
+        if (r[2] === 'q') return [[`${b}/EQ/eq_Q_${n}`, 'f', cl(v / 1000, 0.1, 0.85)]];
+        return [[`${b}/EQ/eq_on_${n}`, 'f', v ? 0 : 1]];                         // bypass = not on
+      }
+      return [];
+    },
     muteGroup: () => [], muteGroupGet: () => [],
     scene: (n) => [[`/Snapshots/Recall_Snapshot/${Number(n) | 0}`, 'f', 0.0]],
     // incoming OSC message -> event for the server, or null
@@ -80,6 +107,24 @@ function createDriver(m) {
       const ch = Number(mt[2]), rest = mt[3].toLowerCase(), arg = msg.args[0];
       if (ch < 1 || ch > cnt(m, type)) return null;
       let r;
+      if (type === 'InCh') {
+        const num = Number(arg), ev = (k, value) => ({ eq: true, ch, k, value });
+        if (rest === 'eq/eq_in') return ev('on', num ? 1 : 0);
+        if ((r = /^filters\/(hi|lo)_filter_(in|freq)$/.exec(rest))) {
+          const f = (r[1] === 'hi') !== FILTER_SWAP ? 'hpf' : 'lpf';
+          return r[2] === 'in' ? ev(f + '.on', num ? 1 : 0) : ev(f + '.freq', Math.round(num * 10));
+        }
+        if ((r = /^eq\/eq_(on|freq|gain|q|curve)_([1-4])$/.exec(rest))) {
+          const n = Number(r[2]);
+          if (r[1] === 'on') return ev(`b${n}.bypass`, num ? 0 : 1);
+          if (r[1] === 'freq') return ev(`b${n}.freq`, Math.round(num * 10));
+          if (r[1] === 'gain') return ev(`b${n}.gain`, Math.round(num * 100));
+          if (r[1] === 'q') return ev(`b${n}.q`, Math.round(num * 1000));
+          if (n === 1) return ev('lowShelf', num >= 4 ? 1 : 0);
+          if (n === 4) return ev('highShelf', num >= 4 ? 1 : 0);
+          return null;
+        }
+      }
       if (rest === 'fader') return { type, ch, param: 'level', value: decLevel(type, Number(arg)) };
       if (rest === 'mute') return { type, ch, param: 'on', value: Number(arg) ? 0 : 1 };
       if (/^(channel_input\/|buss_trim\/)?name$/.test(rest)) return { type, ch, param: 'name', value: String(arg).replace(/^"|"$/g, '').trim() };

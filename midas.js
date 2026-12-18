@@ -15,7 +15,7 @@ const encLevel = (lvl) => (Number(lvl) <= -9000 ? 0 : Math.max(0, Math.min(1, Nu
 const decLevel = (f) => (f <= 0.0005 ? -32768 : Math.round(f2db(f) * 10) * 10);
 const p2 = (n) => String(n).padStart(2, '0');
 
-const BASE = { proto: 'xosc', eq: false, colors: COLORS, scene: 'xosc', sceneMax: 99, sceneMin: 0, nameLen: 12, fx: 0, stin: 0, fxrtn: 0, grp: 0, mtrx: 0, st: 1, mg: 0,
+const BASE = { proto: 'xosc', eq: true, eqNoLpf: true, eqNoBypass: true, eqNoSlope: true, eqNoBank: true, eqQ: [0.3, 10], eqGain: 15, colors: COLORS, scene: 'xosc', sceneMax: 99, sceneMin: 0, nameLen: 12, fx: 0, stin: 0, fxrtn: 0, grp: 0, mtrx: 0, st: 1, mg: 0,
   sendTypes: ['InCh'], panTypes: ['InCh'] };
 const MODELS = {
   M32: { ...BASE, family: 'x32', label: 'Midas M32 / M32R / M32C / M32 Live', oscPort: 10023, inch: 32, stin: 8, fxrtn: 8, mix: 16, mtrx: 6, st: 2, mg: 6,
@@ -28,6 +28,15 @@ const MODELS = {
     sendTypes: ['InCh', 'StInCh', 'FxRtnCh'], panTypes: ['InCh', 'StInCh', 'FxRtnCh'] },
 };
 MODELS.MR12.note = MODELS.MR18.note;
+
+// EQ (input channels): X32 / X AIR OSC, 4 bands. Normalised 0..1 floats: freq = 20*1000^x Hz, gain = -15 + 30x dB, Q = 10*0.03^x (10 .. 0.3), HPF = 20*20^x Hz (20..400).
+// Raw units as the OpenMix EQ editor: freq Hz*10, gain dB*100, Q*1000.
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const eqF = { fEnc: (hz) => clamp01(Math.log(Math.max(20, hz) / 20) / Math.log(1000)), fDec: (x) => 20 * Math.pow(1000, x),
+  gEnc: (db) => clamp01((db + 15) / 30), gDec: (x) => -15 + 30 * x,
+  qEnc: (q) => clamp01(Math.log(Math.max(0.3, Math.min(10, q)) / 10) / Math.log(0.03)), qDec: (x) => 10 * Math.pow(0.03, x),
+  hEnc: (hz) => clamp01(Math.log(Math.max(20, hz) / 20) / Math.log(20)), hDec: (x) => 20 * Math.pow(20, x) };
+const r4 = (x) => Number(x.toFixed(4));
 
 function createDriver(m) {
   const x32 = m.family === 'x32';
@@ -73,12 +82,46 @@ function createDriver(m) {
       else return [];
       return [[p[0], p[1], v]];
     },
+    // ---- EQ ----
+    eqGet(ch) {
+      if (!(ch >= 1 && ch <= m.inch)) return [];
+      const b = `/ch/${p2(ch)}`, out = [[`${b}/eq/on`, undefined, undefined], [`${b}/preamp/hpon`, undefined, undefined], [`${b}/preamp/hpf`, undefined, undefined]];
+      for (let n = 1; n <= 4; n++) for (const p of ['type', 'f', 'g', 'q']) out.push([`${b}/eq/${n}/${p}`, undefined, undefined]);
+      return out;
+    },
+    eqSet(ch, k, value) {
+      if (!(ch >= 1 && ch <= m.inch)) return []; const b = `/ch/${p2(ch)}`, v = Number(value); let r;
+      if (k === 'on') return [[`${b}/eq/on`, 'i', v ? 1 : 0]];
+      if (k === 'hpf.on') return [[`${b}/preamp/hpon`, 'i', v ? 1 : 0]];
+      if (k === 'hpf.freq') return [[`${b}/preamp/hpf`, 'f', r4(eqF.hEnc(v / 10))]];
+      if (k === 'lowShelf') return [[`${b}/eq/1/type`, 'i', v ? 1 : 2]];
+      if (k === 'highShelf') return [[`${b}/eq/4/type`, 'i', v ? 4 : 2]];
+      if ((r = /^b([1-4])\.(freq|gain|q)$/.exec(k))) {
+        if (r[2] === 'freq') return [[`${b}/eq/${r[1]}/f`, 'f', r4(eqF.fEnc(v / 10))]];
+        if (r[2] === 'gain') return [[`${b}/eq/${r[1]}/g`, 'f', r4(eqF.gEnc(v / 100))]];
+        return [[`${b}/eq/${r[1]}/q`, 'f', r4(eqF.qEnc(v / 1000))]];
+      }
+      return [];
+    },
     muteGroup: (g, on) => (g >= 1 && g <= m.mg ? [[`/config/mute/${g}`, 'i', on ? 1 : 0]] : []),
     muteGroupGet: (g) => (g >= 1 && g <= m.mg ? [[`/config/mute/${g}`, undefined, undefined]] : []),
     scene: (n) => (x32 ? [['/-action/goscene', 'i', Number(n) | 0]] : [['/snap/load', 'i', Number(n) | 0]]),
     parse(msg) {
       const a = String(msg.address || ''); const args = msg.args || []; if (!args.length) return null;
       let r;
+      if ((r = /^\/ch\/(\d+)\/(eq\/on|preamp\/hpon|preamp\/hpf|eq\/([1-4])\/(type|f|g|q))$/.exec(a))) {
+        const ch = Number(r[1]); if (ch < 1 || ch > m.inch) return null;
+        const ev = (k, value) => ({ eq: true, ch, k, value }), x = Number(args[0]), n = Number(r[3]);
+        if (r[2] === 'eq/on') return ev('on', x ? 1 : 0);
+        if (r[2] === 'preamp/hpon') return ev('hpf.on', x ? 1 : 0);
+        if (r[2] === 'preamp/hpf') return ev('hpf.freq', Math.round(eqF.hDec(x) * 10));
+        if (r[4] === 'f') return ev(`b${n}.freq`, Math.round(eqF.fDec(x) * 10));
+        if (r[4] === 'g') return ev(`b${n}.gain`, Math.round(eqF.gDec(x) * 100));
+        if (r[4] === 'q') return ev(`b${n}.q`, Math.round(eqF.qDec(x) * 1000));
+        if (n === 1) return ev('lowShelf', x === 1 ? 1 : 0);
+        if (n === 4) return ev('highShelf', x === 4 ? 1 : 0);
+        return null;
+      }
       if ((r = /^\/config\/mute\/(\d+)$/.exec(a))) { const g = Number(r[1]); return g >= 1 && g <= m.mg ? { mg: g, value: Number(args[0]) ? 1 : 0 } : null; }
       const mt = /^(\/[a-z]+(?:\/(?:\d+|aux|st|m))?)\/(mix|config)\/(.+)$/.exec(a); if (!mt) return null;
       const d = rev.get(mt[1]); if (!d) return null;
