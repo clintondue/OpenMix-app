@@ -10,6 +10,11 @@ const path = require('path');
 const dgram = require('dgram');
 const net = require('net');
 const { WebSocketServer } = require('ws');
+const AH = require('./ah');
+const DG = require('./digico');
+const MX = require('./midas');
+const TM = require('./tm');
+const os = require('os');
 
 const PORT = Number(process.env.PORT) || 3000;
 const OSC_PORT = Number(process.env.OSC_PORT) || 49900;
@@ -44,16 +49,24 @@ Object.assign(MODELS, {
   QL1: { ...RCP, label: 'QL1 (32+8 ch)', inch: 32, mix: 16 },
 });
 function buildTypes(m) {
+  const midi = ['midi', 'digico', 'xosc', 'tm'].includes(m.proto);
+  const sp = (k) => midi ? (m.sendTypes || []).includes(k) : true;
+  const pn = (k) => midi ? (m.panTypes || []).includes(k) : true;
   return [
-    { key: 'InCh', label: 'CH', count: m.inch, sends: true, pan: true },
-    { key: 'StInCh', label: 'ST IN', count: m.stin, sends: true, pan: true },
-    { key: 'FxRtnCh', label: 'FX RTN', count: m.fxrtn, sends: true, pan: true },
+    { key: 'InCh', label: 'CH', count: m.inch, sends: sp('InCh'), pan: pn('InCh') },
+    { key: 'StInCh', label: 'ST IN', count: m.stin, sends: sp('StInCh'), pan: pn('StInCh') },
+    { key: 'FxRtnCh', label: 'FX RTN', count: m.fxrtn, sends: sp('FxRtnCh'), pan: pn('FxRtnCh') },
     { key: 'Mix', label: 'MIX', count: m.mix },
+    { key: 'Grp', label: 'GRP', count: m.grp || 0 },
     { key: 'Mtrx', label: 'MTX', count: m.mtrx },
     { key: 'Fx', label: 'FX', count: m.fx },
     { key: 'St', label: 'ST', count: m.st },
   ];
 }
+Object.assign(MODELS, AH.MODELS, DG.MODELS, MX.MODELS, TM.MODELS);
+const BRANDS = {};                                     // model key -> brand name (shown in the first dropdown)
+for (const k of Object.keys(MODELS)) BRANDS[k] = 'Yamaha';
+for (const [brand, mod] of [['Allen & Heath', AH], ['DiGiCo', DG], ['Midas', MX], ['QSC', TM]]) for (const k of Object.keys(mod.MODELS)) BRANDS[k] = brand;
 let modelName = (process.env.MODEL || 'DM3').toUpperCase();
 if (!MODELS[modelName]) modelName = 'DM3';
 let TYPES = buildTypes(MODELS[modelName]);
@@ -81,7 +94,7 @@ function initState(sim) {
         else if (t.key === 'StInCh') { name = `ST IN${c}`; color = 'SkyBlue'; }
       }
       s.ch[key(t.key, c)] = { level: sim ? (t.key === 'St' ? 0 : -2000 + ((c * 337) % 1200)) : -32768, on: 1, name, color, pan: 0 };
-      if (t.sends) for (let m = 1; m <= MIXES; m++) s.sends[skey(t.key, c, m)] = { level: -32768, on: 0 };
+      if (t.sends) for (let m = 1; m <= MIXES; m++) s.sends[skey(t.key, c, m)] = { level: -32768, on: MODELS[modelName].noSendOn ? 1 : 0 };
     }
   }
   s.eq = {};
@@ -179,7 +192,8 @@ function oscEncode(address, tag, value) {
   const parts = [oscString(address)];
   if (tag) {
     parts.push(oscString(',' + tag));
-    if (tag === 'i') { const b = Buffer.alloc(4); b.writeInt32BE(value | 0); parts.push(b); }
+    if (tag === 'f') { const b = Buffer.alloc(4); b.writeFloatBE(Number(value)); parts.push(b); }
+    else if (tag === 'i') { const b = Buffer.alloc(4); b.writeInt32BE(value | 0); parts.push(b); }
     else if (tag === 's') parts.push(oscString(String(value)));
   } else parts.push(oscString(','));
   return Buffer.concat(parts);
@@ -226,6 +240,12 @@ function broadcast(msg) {
 
 // ---------- Real mixer I/O ----------
 const isRcp = () => MODELS[modelName].proto === 'rcp';
+const isMidi = () => ['midi', 'tm'].includes(MODELS[modelName].proto);
+let tmPort = null;
+const isDigico = () => ['digico', 'xosc'].includes(MODELS[modelName].proto);   // driver-based OSC over UDP
+let oscSendPort = OSC_PORT, dgSend = 8000, dgListen = 9000;
+let driver = null, midiBase = 1, midiFeed = null;
+function queueMidi(bufs, prio) { for (const b of bufs) (prio ? prioQueue : sendQueue).push(b); }
 // Two lanes: user changes ("set") go first, the bulk startup "get" requests fill in behind them.
 const prioQueue = [];
 function queueOsc(address, tag, value) { (/\/set\//.test(address) ? prioQueue : sendQueue).push([address, tag, value]); }
@@ -235,6 +255,13 @@ setInterval(() => {
   const lane = prioQueue.length ? prioQueue : sendQueue;
   const item = lane[0];
   if (!item) return;
+  if (Buffer.isBuffer(item)) {                          // raw MIDI bytes (Allen & Heath), TCP
+    if (!tcp || !tcpReady || Date.now() - lastTx < 5) return;
+    lane.shift(); lastTx = Date.now();
+    tcp.write(item); tx++;
+    if (item[0] !== 0xFE) logOsc('out', [...item.subarray(0, 26)].map((b) => b.toString(16).padStart(2, '0')).join(' ') + (item.length > 26 ? ' …' : ''));
+    return;
+  }
   if (typeof item === 'string') {                       // RCP text line (TCP). Paced: consoles dislike bursts.
     if (!tcp || !tcpReady || Date.now() - lastTx < 8) return;
     lane.shift(); lastTx = Date.now();
@@ -245,7 +272,7 @@ setInterval(() => {
   lane.shift();
   if (!udp || !host) return;
   const [address, tag, value] = item;
-  udp.send(oscEncode(address, tag, value), OSC_PORT, host, (err) => { if (err) logOsc('err', err.message); });
+  udp.send(oscEncode(address, tag, value), oscSendPort, host, (err) => { if (err) logOsc('err', err.message); });
   tx++;
   logOsc('out', tag ? `${address} ${value}` : address);
 }, 3);
@@ -257,6 +284,7 @@ function oscAddr(action, path, x, y) {
 // One entry point for "get/set a parameter" that works for both protocols.
 // x = channel (1-based), y = second index (1-based, e.g. the mix number) or undefined.
 function emit(action, path, x, y, tag, value) {
+  if (isMidi() || isDigico()) return;
   if (!isRcp()) return queueOsc(oscAddr(action, path, x, y), tag, value);
   const type = (/^MIXER:Current\/([A-Za-z]+)\//.exec(path) || [])[1];
   if (path === MG_PATH) return;                                          // address unverified on CL/QL
@@ -287,19 +315,23 @@ let eqProbe = 'unknown', probePending = 0, probeOk = 0;   // CL/QL EQ capability
 let tcp = null, tcpReady = false, tcpBuf = '', wantTcp = false, keepTimer = null;
 function connectTcp(ip) {
   wantTcp = true; tcpBuf = '';
-  const sock = net.createConnection({ host: ip, port: RCP_PORT });
+  const midi = isMidi();
+  const sock = net.createConnection({ host: ip, port: midi ? (tmPort || MODELS[modelName].port) : RCP_PORT });
   tcp = sock; sock.setNoDelay(true);
   sock.on('connect', () => {
-    tcpReady = true; logOsc('in', `TCP connected to ${ip}:${RCP_PORT}`);
+    tcpReady = true; logOsc('in', `TCP connected to ${ip}:${midi ? (tmPort || MODELS[modelName].port) : RCP_PORT}`);
     requestAll();
     if (MODELS[modelName].eq === 'experimental') {          // probe: first replies tell us whether EQ is reachable
       eqProbe = 'unknown'; probePending = 3; probeOk = 0; broadcast({ t: 'eqStatus', status: eqProbe });
       for (const [pth, y] of [['MIXER:Current/InCh/HPF/On', 0], ['MIXER:Current/InCh/PEQ/On', 0], ['MIXER:Current/InCh/PEQ/Band/Freq', 0]])
         prioQueue.push(`get ${pth} 0 ${y}`);
     }
-    clearInterval(keepTimer); keepTimer = setInterval(() => queueRcp('devstatus runmode'), 5000);
+    clearInterval(keepTimer);
+    if (midi) { if (driver && driver.keepalive) keepTimer = setInterval(() => queueMidi([driver.keepalive], true), 5000); }
+    else keepTimer = setInterval(() => queueRcp('devstatus runmode'), 5000);
   });
   sock.on('data', (d) => {
+    if (midi) { rx++; lastRx = Date.now(); if (midiFeed) midiFeed(d); return; }
     tcpBuf += d.toString('utf8'); let i;
     while ((i = tcpBuf.indexOf('\n')) >= 0) { const line = tcpBuf.slice(0, i).replace(/\r$/, ''); tcpBuf = tcpBuf.slice(i + 1); if (line) onRcpLine(line); }
   });
@@ -307,7 +339,7 @@ function connectTcp(ip) {
   sock.on('close', () => {
     tcpReady = false; clearInterval(keepTimer);
     if (tcp === sock) tcp = null;
-    if (wantTcp && mode === 'real') setTimeout(() => { if (wantTcp && mode === 'real' && !tcp) { logOsc('err', 'reconnecting…'); connectTcp(ip); } }, 2000);
+    if (wantTcp && mode === 'real') setTimeout(() => { if (wantTcp && mode === 'real' && !tcp) { logOsc('err', 'reconnecting…'); if (MODELS[modelName].proto === 'tm') TM.discoverPort(ip).then((p) => { if (p) tmPort = p; if (wantTcp && mode === 'real' && !tcp) connectTcp(ip); }); else connectTcp(ip); } }, 2000);
   });
 }
 function tokenizeRcp(line) {
@@ -339,14 +371,18 @@ function onRcpLine(line) {
 }
 
 function requestParam(type, param, ch, mix) {
+  if (isMidi() || isDigico()) { if (driver) queueMidi(driver.get(type, ch, param, mix), false); return; }
   const [path] = paramPath(type, param);
   emit('get', path, ch, param.startsWith('send') ? mix : undefined);
 }
 function requestAll() {
+  if ((isMidi() || isDigico()) && driver) queueMidi(driver.initGets(), false);
+  if (isDigico() && driver && driver.keepaliveOsc) queueMidi(driver.keepaliveOsc.map((k) => k.slice()), true);
   for (const t of TYPES) for (let c = 1; c <= t.count; c++) {
     for (const p of ['level', 'on', 'name', 'color']) requestParam(t.key, p, c);
     if (t.pan) requestParam(t.key, 'pan', c);
   }
+  if (isMidi() || isDigico()) { if (driver) { for (let g = 1; g <= MUTE_GROUPS; g++) queueMidi(driver.muteGroupGet(g), false); } return; }
   for (let g = 1; g <= MUTE_GROUPS; g++) emit('get', MG_PATH, g);
 }
 function requestSends(mix) {
@@ -359,6 +395,27 @@ function connectReal(ip) {
   disconnectUdp();
   host = ip; mode = 'real'; rx = tx = 0; lastRx = 0; eqProbe = 'unknown'; probePending = 0;
   state = initState(false);
+  if (isMidi()) {
+    if (MODELS[modelName].proto === 'tm') {
+      let h = ip, p = null; const mm = /^(.*):(\d+)$/.exec(ip); if (mm) { h = mm[1]; p = Number(mm[2]); }
+      host = h; tmPort = null;
+      driver = TM.createDriver(MODELS[modelName], TYPES);
+      midiFeed = driver.parser(onMidiEvent, (b) => { if (tcp && tcpReady) tcp.write(b); }, (t) => logOsc('in', t));
+      const mine = driver, go = (port) => { if (driver !== mine || mode !== 'real') return; tmPort = port; connectTcp(h); };
+      if (p) go(p); else { logOsc('out', 'looking up the mixer port over mDNS…'); TM.discoverPort(h).then((port) => { logOsc('in', port ? 'mixer port ' + port : 'mDNS found nothing, trying ' + TM.DEFAULT_PORT); go(port || TM.DEFAULT_PORT); }); }
+      broadcast({ t: 'init', ...fullInit() }); return;
+    }
+    tmPort = null;
+    driver = AH.createDriver(MODELS[modelName], midiBase, TYPES);
+    midiFeed = driver.parser(onMidiEvent);
+    connectTcp(ip); broadcast({ t: 'init', ...fullInit() }); return;
+  }
+  if (isDigico()) {
+    const x = MODELS[modelName].proto === 'xosc';
+    driver = (x ? MX : DG).createDriver(MODELS[modelName]); oscSendPort = x ? MODELS[modelName].oscPort : dgSend;
+    if (driver.keepaliveOsc) keepTimer = setInterval(() => queueMidi(driver.keepaliveOsc.map((k) => k.slice()), true), 8000);
+  }
+  else oscSendPort = OSC_PORT;
   if (isRcp()) { connectTcp(ip); broadcast({ t: 'init', ...fullInit() }); return; }
   udp = dgram.createSocket('udp4');
   udp.on('error', (e) => logOsc('err', e.message));
@@ -367,12 +424,18 @@ function connectReal(ip) {
     const m = oscDecode(buf);
     if (!m) return;
     logOsc('in', `${m.address} ${m.args.join(' ')}`);
+    if (isDigico()) { const ev = driver && driver.parse(m); if (ev) onMidiEvent(ev); return; }
     handleIncoming(m);
   });
-  udp.bind(0, () => { requestAll(); });
+  udp.bind(MODELS[modelName].ports ? dgListen : 0, () => { requestAll(); });
   broadcast({ t: 'init', ...fullInit() });
 }
+function onMidiEvent(ev) {
+  if (ev.mg) { if (ev.mg >= 1 && ev.mg <= MUTE_GROUPS) { state.mg[ev.mg - 1] = ev.value ? 1 : 0; broadcast({ t: 'mg', g: ev.mg, value: state.mg[ev.mg - 1] }); } return; }
+  applyLocal(ev.type, ev.ch, ev.param, ev.mix, ev.value, true);
+}
 function disconnectUdp() {
+  driver = null; midiFeed = null;
   if (udp) { try { udp.close(); } catch (e) {} udp = null; }
   wantTcp = false; clearInterval(keepTimer); if (tcp) { try { tcp.destroy(); } catch (e) {} tcp = null; } tcpReady = false;
   sendQueue.length = 0; prioQueue.length = 0;
@@ -417,6 +480,7 @@ function handleSet(msg) {
   if (!paramPath(type, param)) return;
   if (param === 'name') value = String(value).slice(0, 8);
   applyLocal(type, ch, param, mix, value);
+  if (mode === 'real' && (isMidi() || isDigico())) { if (driver) queueMidi(driver.set(type, ch, param, mix, value), true); return; }
   if (mode === 'real') {
     const [path, tag] = paramPath(type, param);
     emit('set', path, ch, param.startsWith('send') ? mix : undefined, tag, value);
@@ -432,7 +496,7 @@ function setModel(name) {
 }
 
 function fullInit() {
-  return { sceneMax: MODELS[modelName].sceneMax, model: modelName, models: Object.fromEntries(Object.entries(MODELS).map(([k, v]) => [k, v.label])), types: TYPES, mixes: MIXES, muteGroups: MUTE_GROUPS, colors: MODELS[modelName].colors || COLORS, eqSupported: MODELS[modelName].eq !== false, eqExperimental: MODELS[modelName].eq === 'experimental', eqProbe: (isRcp() && mode === 'real') ? eqProbe : (isRcp() ? 'sim' : 'ok'), proto: MODELS[modelName].proto || 'osc', state, mode, host, appendY: APPEND_Y };
+  return { sceneMax: MODELS[modelName].sceneMax, model: modelName, models: Object.fromEntries(Object.entries(MODELS).map(([k, v]) => [k, v.label])), brands: BRANDS, types: TYPES, mixes: MIXES, muteGroups: MUTE_GROUPS, colors: MODELS[modelName].colors || COLORS, eqSupported: MODELS[modelName].eq !== false, eqExperimental: MODELS[modelName].eq === 'experimental', eqProbe: (isRcp() && mode === 'real') ? eqProbe : (isRcp() ? 'sim' : 'ok'), proto: MODELS[modelName].proto || 'osc', note: MODELS[modelName].note || '', writeOnly: !!MODELS[modelName].writeOnly, midiCh: midiBase, midiChEditable: MODELS[modelName].midiChEditable !== false, sceneMax: MODELS[modelName].sceneMax, sceneMin: isMidi() ? 1 : (MODELS[modelName].sceneMin || 0), ports: !!MODELS[modelName].ports, sendPort: dgSend, listenPort: dgListen, state, mode, host, appendY: APPEND_Y };
 }
 
 // ---------- Simulator meters ----------
@@ -485,7 +549,8 @@ wss.on('connection', (ws) => {
     else if (msg.t === 'mg') {
       const g = Number(msg.g), v = msg.value ? 1 : 0;
       state.mg[g - 1] = v; broadcast({ t: 'mg', g, value: v });
-      if (mode === 'real') emit('set', MG_PATH, g, undefined, 'i', v);
+      if (mode === 'real' && (isMidi() || isDigico())) { if (driver) queueMidi(driver.muteGroup(g, v), true); }
+      else if (mode === 'real') emit('set', MG_PATH, g, undefined, 'i', v);
     }
     else if (msg.t === 'scene') {
       state.scene = msg.n; broadcast({ t: 'scene', n: msg.n });
@@ -497,6 +562,9 @@ wss.on('connection', (ws) => {
     else if (msg.t === 'needSends' && mode === 'real') requestSends(Number(msg.mix));
     else if (msg.t === 'connect') {
       if (msg.model && MODELS[msg.model] && msg.model !== modelName) { modelName = msg.model; TYPES = buildTypes(MODELS[modelName]); MIXES = MODELS[modelName].mix; MUTE_GROUPS = MODELS[modelName].mg; }
+      if (msg.sendPort) dgSend = Number(msg.sendPort) | 0 || 8000;
+      if (msg.listenPort) dgListen = Number(msg.listenPort) | 0 || 9000;
+      if (msg.midiCh) midiBase = Math.max(1, Math.min(16, Number(msg.midiCh) | 0 || 1));
       if (msg.mode === 'real' && msg.host) connectReal(String(msg.host).trim()); else startSim();
     }
   });
@@ -506,6 +574,7 @@ wss.on('connection', (ws) => {
 // Scene recall. DM3: /yosc:req/ssrecall_ex "scene_a" <int>.  DM7/DM5: /yosc:req/ssrecallt_ex scene_a "4.00"
 function sendScene(n) {
   n = Number(n) | 0;
+  if (isMidi() || isDigico()) { if (driver) queueMidi(driver.scene(n), true); if (isMidi()) logOsc('out', `scene ${n}`); return; }
   if (isRcp()) { queueRcp(`ssrecall_ex MIXER:Lib/Scene ${n}`); return; }   // CL/QL: scenes count from 1
   if (!udp || !host) return;
   let buf, text;

@@ -12,7 +12,7 @@
   --bg:#0e1116; --panel:#161b22; --panel2:#1d242d; --line:#2a333f; --text:#e6edf3; --dim:#8b97a5;
   --accent:#4da3ff; --ok:#2fbf71; --bad:#e5484d; --warn:#f5a524;
   --Blue:#3b82f6; --Green:#22c55e; --Orange:#f97316; --Pink:#ec4899; --Purple:#a855f7; --Red:#ef4444;
-  --SkyBlue:#38bdf8; --Yellow:#eab308; --Cyan:#06b6d4; --Magenta:#d946ef; --Off:#4b5563;
+  --SkyBlue:#38bdf8; --Yellow:#eab308; --Cyan:#06b6d4; --Magenta:#d946ef; --Off:#4b5563; --White:#e5e7eb;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;overscroll-behavior:none}
@@ -160,16 +160,20 @@ canvas#eqCv{width:100%;height:100%;display:block;touch-action:none;cursor:crossh
   <h3 style="margin-top:0">Connection</h3>
   <div class="row"><label>Mode</label>
     <button id="modeSim">Simulator</button><button id="modeReal">Real mixer</button></div>
+  <div class="row"><label>Brand</label><select id="brandSel"></select></div>
   <div class="row"><label>Console</label><select id="modelSel"></select></div>
+  <div class="row" id="midiRow" style="display:none"><label>MIDI channel</label><input type="number" id="midiCh" min="1" max="16" value="1" style="width:80px"><span class="hint">must match the console</span></div>
+  <div class="row" id="portsRow" style="display:none"><label>Console receive port</label><input type="number" id="sendPort" value="8000" style="width:90px"><label>Listen port</label><input type="number" id="listenPort" value="9000" style="width:90px"></div>
+  <div class="hint" id="modelNote" style="display:none;color:#eab308"></div>
   <div class="row"><label>Mixer IP</label><input type="text" id="ipInput" placeholder="e.g. 192.168.1.50" inputmode="decimal"></div>
   <div class="row"><button class="on" id="connectBtn">Connect</button><span class="hint" id="connHint"></span></div>
-  <div class="hint">Use the IP set under SETUP → NETWORK → "For Mixer Control" on the console. DM3/DM5/DM7 use UDP 49900. CL/QL use TCP 49280.</div>
+  <div class="hint">Use the IP set under SETUP → NETWORK → "For Mixer Control" on the console. DM3/DM5/DM7 use UDP 49900. CL/QL use TCP 49280. Allen &amp; Heath consoles use TCP 51325 (enable it in the console's MIDI/network settings).</div>
 
   <h3>Mute groups</h3>
   <div class="mgs" id="mgs"></div>
 
-  <h3>Scene recall (List A)</h3>
-  <div class="row"><input type="number" id="sceneNum" min="0" max="99" value="1" step="1" style="width:90px"><button id="sceneBtn">Recall</button><span class="hint" id="sceneInfo"></span></div>
+  <h3 id="sceneH">Scene recall (List A)</h3>
+  <div class="row" id="sceneRow"><input type="number" id="sceneNum" min="0" max="99" value="1" step="1" style="width:90px"><button id="sceneBtn">Recall</button><span class="hint" id="sceneInfo"></span></div>
 
   <h3>OSC traffic</h3>
   <div class="log" id="log"></div>
@@ -183,7 +187,7 @@ const TICKS = [[10,'+10'],[0,'0'],[-10,'-10'],[-20,'-20'],[-40,'-40'],[-60,'-60'
 const TABS = [
   { id:'ch',  label:'CH 1–16',        types:['InCh'] },
   { id:'st',  label:'ST IN / FX RTN', types:['StInCh','FxRtnCh'] },
-  { id:'mix', label:'MIX',            types:['Mix'] },
+  { id:'mix', label:'MIX / GRP',      types:['Mix','Grp'] },
   { id:'oth', label:'MTX / FX',       types:['Mtrx','Fx'] },
 ];
 let ws, S = null, tab = 'ch', sendMix = 0;
@@ -298,7 +302,7 @@ function buildStrips(){
   });
   const master = $('#master'); master.innerHTML = '';
   if (sendMix) master.appendChild(makeStrip('Mix', sendMix, 'MIX '+sendMix, true));
-  else master.appendChild(makeStrip('St', 1, 'ST', true));
+  else if (typeInfo('St').count > 0) master.appendChild(makeStrip('St', 1, 'ST', true));
   for (const key in strips) { const [type,ch]=key.split(':'); refresh(type, Number(ch)); }
   requestAnimationFrame(()=>{ document.querySelectorAll('.meter').forEach(m => m.style.setProperty('--mh', m.clientHeight+'px')); });
 }
@@ -415,16 +419,30 @@ $('#editSave').onclick = () => {
 
 // ---------- menu ----------
 let wantMode = 'sim';
+function fillConsoles(select){
+  const ms = $('#modelSel'), brand = $('#brandSel').value; ms.innerHTML = '';
+  for (const k in S.models) if (S.brands[k] === brand) { const o = document.createElement('option'); o.value = k; o.textContent = S.models[k].replace(new RegExp('^' + brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' '), ''); ms.appendChild(o); }
+  if (select && S.brands[select] === brand) ms.value = select;
+}
 function updateConnUI(){
   wantMode = S.mode;
   $('#modeSim').classList.toggle('on', wantMode==='sim');
   $('#modeReal').classList.toggle('on', wantMode==='real');
   if (S.host && !$('#ipInput').value) $('#ipInput').value = S.host;
-  const ms = $('#modelSel'); ms.innerHTML = '';
-  for (const k in S.models) { const o = document.createElement('option'); o.value = k; o.textContent = S.models[k]; ms.appendChild(o); }
-  ms.value = S.model; $('#sceneNum').max = S.sceneMax;
-  $('#connHint').textContent = S.mode === 'real' ? 'Connected via UDP' : '';
+  const brands = [...new Set(Object.keys(S.models).map(k => S.brands[k]))];
+  const bs = $('#brandSel'); bs.innerHTML = '';
+  brands.forEach(b => { const o = document.createElement('option'); o.value = b; o.textContent = b; bs.appendChild(o); });
+  bs.value = S.brands[S.model]; fillConsoles(S.model);
+  const ms = $('#modelSel'); $('#sceneNum').max = S.sceneMax; $('#sceneNum').min = S.sceneMin || 0;
+  const midi = S.proto === 'midi';
+  $('#midiRow').style.display = midi && S.midiChEditable ? '' : 'none'; if (midi) $('#midiCh').value = S.midiCh;
+  $('#portsRow').style.display = S.ports ? '' : 'none'; if (S.ports) { $('#sendPort').value = S.sendPort; $('#listenPort').value = S.listenPort; }
+  $('#modelNote').style.display = S.note ? '' : 'none'; $('#modelNote').textContent = S.note || '';
+  const sc = S.sceneMax > 0; $('#sceneH').style.display = sc ? '' : 'none'; $('#sceneRow').style.display = sc ? '' : 'none';
+  $('#connHint').textContent = S.mode === 'real' ? ((S.proto === 'osc' || S.proto === 'digico') ? 'Connected via UDP' : 'Connected via TCP') + (S.writeOnly ? ' (write-only)' : '') : '';
 }
+$('#brandSel').onchange = () => { fillConsoles(); $('#modelSel').onchange(); };
+$('#modelSel').onchange = () => { if (S && S.mode==='sim') send({ t:'model', model: $('#modelSel').value }); };
 $('#menuBtn').onclick = () => { $('#menuDlg').showModal(); };
 $('#menuClose').onclick = () => $('#menuDlg').close();
 $('#modeSim').onclick = () => { wantMode='sim'; $('#modeSim').classList.add('on'); $('#modeReal').classList.remove('on'); };
@@ -432,11 +450,11 @@ $('#modeReal').onclick = () => { wantMode='real'; $('#modeReal').classList.add('
 $('#connectBtn').onclick = () => {
   const host = $('#ipInput').value.trim();
   if (wantMode==='real' && !host) { $('#connHint').textContent = 'Enter the mixer IP first'; return; }
-  send({ t:'connect', mode:wantMode, host, model: $('#modelSel').value });
+  send({ t:'connect', mode:wantMode, host, model: $('#modelSel').value, midiCh: Number($('#midiCh').value) || 1, sendPort: Number($('#sendPort').value) || 8000, listenPort: Number($('#listenPort').value) || 9000 });
   $('#connHint').textContent = wantMode==='real' ? 'Requesting current mixer state…' : 'Simulator started';
   if (sendMix) setTimeout(()=>send({t:'needSends', mix:sendMix}), 800);
 };
-$('#sceneBtn').onclick = () => { const n = Number($('#sceneNum').value); if (n>=0 && n<=S.sceneMax) send({ t:'scene', n }); };
+$('#sceneBtn').onclick = () => { const n = Number($('#sceneNum').value); if (n>=(S.sceneMin||0) && n<=S.sceneMax) send({ t:'scene', n }); };
 function drawMg(){
   const box = $('#mgs'); box.innerHTML = '';
   box.previousElementSibling.style.display = S.muteGroups ? '' : 'none';
