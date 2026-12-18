@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0e1116">
+<title>OpenMix</title>
+<style>
+:root{
+  --bg:#0e1116; --panel:#161b22; --panel2:#1d242d; --line:#2a333f; --text:#e6edf3; --dim:#8b97a5;
+  --accent:#4da3ff; --ok:#2fbf71; --bad:#e5484d; --warn:#f5a524;
+  --Blue:#3b82f6; --Green:#22c55e; --Orange:#f97316; --Pink:#ec4899; --Purple:#a855f7; --Red:#ef4444;
+  --SkyBlue:#38bdf8; --Yellow:#eab308; --Cyan:#06b6d4; --Magenta:#d946ef; --Off:#4b5563;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;overscroll-behavior:none}
+button{font:inherit;color:inherit;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 11px;cursor:pointer}
+button:active{background:#26303c}
+button.on{background:var(--accent);border-color:var(--accent);color:#001a33;font-weight:600}
+.app{display:flex;flex-direction:column;height:100%}
+
+/* top bar */
+.top{display:flex;align-items:center;gap:8px;padding:8px 10px;padding-top:max(8px,env(safe-area-inset-top));background:var(--panel);border-bottom:1px solid var(--line)}
+.logo{font-weight:700;letter-spacing:.5px;margin-right:4px}
+.logo b{color:var(--accent)}
+.tabs{display:flex;gap:6px;overflow-x:auto;flex:1;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{white-space:nowrap}
+.sel{display:flex;align-items:center;gap:6px;color:var(--dim)}
+select{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 8px}
+.pill{display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);white-space:nowrap}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--dim)}
+.dot.sim{background:var(--warn)} .dot.real{background:var(--ok)} .dot.stale{background:var(--bad)}
+
+/* mixer area */
+.mixer{flex:1;display:flex;min-height:0}
+.strips{flex:1;display:flex;gap:6px;padding:8px;overflow-x:auto;overflow-y:hidden;min-width:0}
+.master{display:flex;padding:8px;border-left:2px solid var(--line);background:#11161c}
+.group-sep{width:2px;background:var(--line);margin:0 2px;border-radius:2px;flex:none}
+
+.strip{width:78px;flex:none;display:flex;flex-direction:column;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px;min-height:0}
+.strip.wide{width:92px}
+.nm{border:0;border-radius:8px;padding:7px 2px;font-weight:700;font-size:13px;text-align:center;color:#06101a;background:var(--Blue);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.nm small{display:block;font-weight:500;opacity:.7;font-size:10px}
+.pan{display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--dim);font-size:10px}
+.pan input{width:100%;margin:0;accent-color:var(--accent);height:22px}
+.mute{padding:10px 0;font-weight:700;letter-spacing:.4px;border-radius:8px}
+.mute.live{background:#12301f;border-color:#1f6b41;color:#7ff0ad}
+.mute.muted{background:var(--bad);border-color:var(--bad);color:#fff}
+.fm{flex:1;display:flex;gap:4px;min-height:140px}
+.fader{flex:1;position:relative;touch-action:none;user-select:none;cursor:ns-resize}
+.travel{position:absolute;left:0;right:0;top:20px;bottom:20px}
+.rail{position:absolute;left:50%;top:0;bottom:0;width:6px;margin-left:-3px;background:#0a0d11;border-radius:3px;border:1px solid var(--line)}
+.knob{position:absolute;left:50%;width:44px;height:36px;margin-left:-22px;border-radius:8px;bottom:calc(var(--p,0)*100%);transform:translateY(50%);
+  background:linear-gradient(#5a6674,#39424d);border:1px solid #6b7886;box-shadow:0 3px 8px #0008}
+.knob::after{content:"";position:absolute;left:6px;right:6px;top:50%;height:3px;margin-top:-1px;background:#e6edf3;border-radius:2px}
+.fader.active .knob{border-color:var(--accent)}
+.tick{position:absolute;left:0;font-size:9px;color:var(--dim);transform:translateY(50%);pointer-events:none}
+.tick.zero{color:var(--text);font-weight:700}
+.meter{width:10px;background:#0a0d11;border:1px solid var(--line);border-radius:3px;position:relative;overflow:hidden;margin:20px 0}
+.meter i{position:absolute;inset:0;transform-origin:bottom;transform:scaleY(0);background:linear-gradient(to top,#22c55e 0%,#22c55e 62%,#eab308 82%,#ef4444 100%);background-size:100% var(--mh,200px)}
+.db{background:#0a0d11;border:1px solid var(--line);border-radius:8px;padding:6px 0;text-align:center;font-variant-numeric:tabular-nums;font-weight:600}
+
+/* panels */
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:16px;max-width:92vw}
+dialog::backdrop{background:#000a}
+.swatches{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.sw{width:34px;height:34px;border-radius:50%;border:3px solid transparent;padding:0}
+.sw.sel{border-color:#fff}
+input[type=text],input[type=number]{font:inherit;color:var(--text);background:#0a0d11;border:1px solid var(--line);border-radius:8px;padding:8px;width:100%}
+.row{display:flex;gap:8px;align-items:center;margin:8px 0}
+.row label{color:var(--dim);min-width:70px}
+.mgs{display:flex;gap:6px;flex-wrap:wrap}
+.mgs button{min-width:46px}
+.log{height:150px;overflow:auto;background:#0a0d11;border:1px solid var(--line);border-radius:8px;padding:6px;font:11px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap}
+.log .in{color:#7ff0ad}.log .out{color:#7fb8ff}.log .err{color:#ff8a8a}
+h3{margin:14px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--dim)}
+.hint{color:var(--dim);font-size:12px;margin:4px 0}
+@media (max-height:480px){ .strip{padding:4px} .mute{padding:6px 0} .fm{min-height:90px} }
+
+/* EQ editor */
+.eqb{padding:5px 0;font-weight:700;font-size:12px;border-radius:8px;letter-spacing:.5px}
+.eqdlg{width:min(1100px,98vw);height:min(720px,96vh);padding:10px;display:none;flex-direction:column;gap:8px;background:#1b1f25}
+.eqdlg[open]{display:flex}
+.eqtop{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.eqtop .ttl{font-size:20px;font-weight:800;margin-right:6px;min-width:150px}
+.eqtop .ttl small{display:block;font-size:11px;font-weight:500;color:var(--dim)}
+.eqtop .sp{flex:1}
+.eqtop button,.eqtop select{padding:9px 13px}
+.eqtop button.yel.on{background:#f2e500;border-color:#f2e500;color:#222}
+.eqwrap{flex:1;min-height:0;position:relative;border-radius:8px;overflow:hidden;background:#15181d;border:1px solid var(--line)}
+canvas#eqCv{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+.eqnote{padding:8px 12px;border-radius:8px;font-size:13px}
+.eqnote.warn{background:#3a2a0a;border:1px solid #8a5d10;color:#ffd27a}
+.eqnote.bad{background:#3a1414;border:1px solid #8a2a2a;color:#ffb0b0}
+.eqnote.good{background:#10301c;border:1px solid #1f6b41;color:#9af0bd}
+.eqpanel{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:6px 2px}
+.eqpanel .grp{display:flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.eqpanel label{color:var(--dim);font-size:11px;text-transform:uppercase}
+.eqpanel input[type=number]{width:84px;padding:6px}
+.eqpanel .nodeName{font-weight:800;min-width:54px}
+.bandbtns{display:flex;gap:6px}
+.bandbtns button{min-width:44px;font-weight:700}
+.bandbtns button.sel{outline:2px solid #fff}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <div class="logo">Open<b>Mix</b></div>
+    <div class="tabs" id="tabs"></div>
+    <div class="sel">Fader <select id="sendSel"></select></div>
+    <div class="pill" id="status"><span class="dot" id="dot"></span><span id="statusText">Connecting…</span></div>
+    <button id="menuBtn" aria-label="Menu">☰</button>
+  </div>
+  <div class="mixer">
+    <div class="strips" id="strips"></div>
+    <div class="master" id="master"></div>
+  </div>
+</div>
+
+
+<dialog id="eqDlg" class="eqdlg">
+  <div class="eqtop">
+    <button id="eqPrev">◀</button>
+    <div class="ttl"><span id="eqTitle">EQ</span><small id="eqSub"></small></div>
+    <button id="eqNext">▶</button>
+    <button class="yel" id="eqHpf">HPF</button>
+    <button class="yel" id="eqLpf">LPF</button>
+    <select id="eqType"><option>PRECISE</option><option>AGGRESSIVE</option><option>SMOOTH</option><option>LEGACY</option></select>
+    <button id="eqA">A</button><button id="eqB">B</button>
+    <span class="sp"></span>
+    <button class="yel" id="eqOn">ON</button>
+    <button id="eqClose">⮌ Home</button>
+  </div>
+  <div id="eqNote" class="eqnote" style="display:none"></div>
+  <div class="eqwrap"><canvas id="eqCv"></canvas></div>
+  <div class="eqpanel">
+    <div class="bandbtns" id="eqNodes"></div>
+    <div class="grp"><span class="nodeName" id="eqNodeName"></span></div>
+    <div class="grp"><label>Freq Hz</label><input type="number" id="eqFreq" step="1"></div>
+    <div class="grp" id="gGain"><label>Gain dB</label><input type="number" id="eqGain" step="0.5" min="-18" max="18"></div>
+    <div class="grp" id="gQ"><label>Q</label><input type="number" id="eqQ" step="0.1" min="0.1" max="16"></div>
+    <div class="grp" id="gSlope"><label>Slope</label><span class="bandbtns" id="eqSlopes"></span></div>
+    <div class="grp" id="gShelf"><label>Shelf</label><button id="eqShelf">Off</button></div>
+    <div class="grp" id="gByp"><label>Band</label><button id="eqByp">Active</button></div>
+    <button id="eqReset">Flat</button>
+  </div>
+</dialog>
+
+<dialog id="editDlg">
+  <div class="row"><label>Name</label><input type="text" id="editName" maxlength="8" autocomplete="off"></div>
+  <div class="swatches" id="editColors"></div>
+  <div class="row" style="justify-content:flex-end"><button id="editCancel">Cancel</button><button class="on" id="editSave">Save</button></div>
+</dialog>
+
+<dialog id="menuDlg" style="width:min(520px,92vw)">
+  <h3 style="margin-top:0">Connection</h3>
+  <div class="row"><label>Mode</label>
+    <button id="modeSim">Simulator</button><button id="modeReal">Real mixer</button></div>
+  <div class="row"><label>Console</label><select id="modelSel"></select></div>
+  <div class="row"><label>Mixer IP</label><input type="text" id="ipInput" placeholder="e.g. 192.168.1.50" inputmode="decimal"></div>
+  <div class="row"><button class="on" id="connectBtn">Connect</button><span class="hint" id="connHint"></span></div>
+  <div class="hint">Use the IP set under SETUP → NETWORK → "For Mixer Control" on the console. DM3/DM5/DM7 use UDP 49900. CL/QL use TCP 49280.</div>
+
+  <h3>Mute groups</h3>
+  <div class="mgs" id="mgs"></div>
+
+  <h3>Scene recall (List A)</h3>
+  <div class="row"><input type="number" id="sceneNum" min="0" max="99" value="1" step="1" style="width:90px"><button id="sceneBtn">Recall</button><span class="hint" id="sceneInfo"></span></div>
+
+  <h3>OSC traffic</h3>
+  <div class="log" id="log"></div>
+  <div class="row" style="justify-content:flex-end"><button id="menuClose">Close</button></div>
+</dialog>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const STOPS = [[0,-90],[0.1,-60],[0.25,-40],[0.45,-20],[0.65,-10],[0.8,0],[1,10]];
+const TICKS = [[10,'+10'],[0,'0'],[-10,'-10'],[-20,'-20'],[-40,'-40'],[-60,'-60']];
+const TABS = [
+  { id:'ch',  label:'CH 1–16',        types:['InCh'] },
+  { id:'st',  label:'ST IN / FX RTN', types:['StInCh','FxRtnCh'] },
+  { id:'mix', label:'MIX',            types:['Mix'] },
+  { id:'oth', label:'MTX / FX',       types:['Mtrx','Fx'] },
+];
+let ws, S = null, tab = 'ch', sendMix = 0;
+let strips = {}, meterEls = {}, dragging = new Set(), pend = {};
+
+function dbToPos(db){ if (db <= STOPS[0][1]) return 0; for (let i=1;i<STOPS.length;i++){ const [p1,d1]=STOPS[i],[p0,d0]=STOPS[i-1]; if (db<=d1) return p0+(p1-p0)*(db-d0)/(d1-d0);} return 1; }
+function posToDb(p){ p=Math.max(0,Math.min(1,p)); for (let i=1;i<STOPS.length;i++){ const [p1,d1]=STOPS[i],[p0,d0]=STOPS[i-1]; if (p<=p1) return d0+(d1-d0)*(p-p0)/(p1-p0);} return 10; }
+const levelToPos = (l) => l <= -9000 ? 0 : dbToPos(l/100);
+const posToLevel = (p) => p <= 0.012 ? -32768 : Math.round(posToDb(p)*10)*10;
+const levelText = (l) => l <= -9000 ? '-∞' : (l>0?'+':'') + (l/100).toFixed(1);
+const send = (o) => { if (ws && ws.readyState===1) ws.send(JSON.stringify(o)); };
+const chCount = () => S.types.find(t => t.key==='InCh').count;
+const hasSends = (type) => !!S.types.find(t => t.key===type && t.sends);
+const typeInfo = (type) => S.types.find(t => t.key===type);
+
+// ---------- websocket ----------
+function connectWS(){
+  ws = new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host);
+  ws.onopen = () => setStatus('Connected to bridge','stale');
+  ws.onclose = () => { setStatus('Bridge offline — retrying…','stale'); setTimeout(connectWS,1000); };
+  ws.onmessage = (e) => handle(JSON.parse(e.data));
+}
+function setStatus(text, cls){ $('#statusText').textContent = text; $('#dot').className = 'dot ' + (cls||''); }
+
+function handle(m){
+  if (m.t === 'init') { S = m; buildAll(); updateConnUI(); }
+  else if (!S) return;
+  else if (m.t === 'upd') applyUpd(m);
+  else if (m.t === 'meters') drawMeters(m.m);
+  else if (m.t === 'eq') eqIncoming(m);
+  else if (m.t === 'eqStatus') { S.eqProbe = m.status; eqNote(); }
+  else if (m.t === 'mg') { S.state.mg[m.g-1] = m.value; drawMg(); }
+  else if (m.t === 'scene') { $('#sceneInfo').textContent = 'Recalled scene ' + m.n; }
+  else if (m.t === 'status') drawStatus(m);
+  else if (m.t === 'log') addLog(m.line);
+  else if (m.t === 'logs') { $('#log').innerHTML=''; m.lines.forEach(addLog); }
+}
+function drawStatus(m){
+  S.mode = m.mode; S.host = m.host;
+  if (m.mode === 'sim') setStatus('Simulator','sim');
+  else {
+    const ok = m.lastRxAgo !== null && m.lastRxAgo < 15000;
+    setStatus(`${m.host} · ${m.rx} rx${ok?'':' · no reply'}`, ok ? 'real' : 'stale');
+  }
+}
+
+// ---------- state helpers ----------
+function curVals(type, ch){
+  const c = S.state.ch[type+':'+ch];
+  if (sendMix && hasSends(type)) {
+    const s = S.state.sends[type+':'+ch+':'+sendMix];
+    return { level:s.level, on:s.on, name:c.name, color:c.color, pan:c.pan, send:true };
+  }
+  return { level:c.level, on:c.on, name:c.name, color:c.color, pan:c.pan, send:false };
+}
+function applyUpd(m){
+  if (m.param === 'sendLevel' || m.param === 'sendOn') {
+    const s = S.state.sends[m.type+':'+m.ch+':'+m.mix]; if (!s) return;
+    if (m.param==='sendLevel') s.level = m.value; else s.on = m.value;
+    if (sendMix === m.mix) refresh(m.type, m.ch);
+  } else {
+    const c = S.state.ch[m.type+':'+m.ch]; if (!c) return;
+    if (m.param==='level' && dragging.has(m.type+':'+m.ch)) return;
+    c[m.param] = m.value;
+    refresh(m.type, m.ch);
+    if (sendMix && m.type==='Mix' && m.ch===sendMix) refresh('Mix', m.ch);
+  }
+}
+function setParam(type, ch, param, mix, value, now){
+  // optimistic local update, then throttled send
+  applyUpd({ type, ch, param, mix, value });
+  const k = type+':'+ch+':'+param+':'+(mix||0);
+  pend[k] = { t:'set', type, ch, param, mix, value };
+  if (now) flush();
+}
+function flush(){ for (const k in pend) { send(pend[k]); delete pend[k]; } }
+setInterval(flush, 45);
+
+// ---------- build UI ----------
+function buildAll(){
+  // tabs
+  const tabs = $('#tabs'); tabs.innerHTML = '';
+  TABS.forEach(t => {
+    if (!t.types.some(ty => typeInfo(ty).count > 0)) return;
+    const b = document.createElement('button'); b.textContent = t.id==='ch' ? 'CH 1–'+chCount() : t.label; b.dataset.id = t.id;
+    b.onclick = () => { tab = t.id; if (sendMix && (t.id==='mix'||t.id==='oth')) { sendMix = 0; $('#sendSel').value = 0; } buildStrips(); markTabs(); };
+    tabs.appendChild(b);
+  });
+  // send selector
+  const sel = $('#sendSel'); sel.innerHTML = '<option value="0">Main</option>';
+  for (let m=1;m<=S.mixes;m++){ const o=document.createElement('option'); o.value=m; o.textContent='MIX '+m; sel.appendChild(o); }
+  sel.value = sendMix;
+  sel.onchange = () => {
+    sendMix = Number(sel.value);
+    if (sendMix && (tab==='mix'||tab==='oth')) tab = 'ch';
+    if (sendMix) send({ t:'needSends', mix:sendMix });
+    buildStrips(); markTabs();
+  };
+  markTabs(); buildStrips(); drawMg();
+  drawStatus({ mode:S.mode, host:S.host, rx:0, lastRxAgo:null });
+}
+function markTabs(){ document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.id===tab)); }
+
+function buildStrips(){
+  strips = {}; meterEls = {};
+  const wrap = $('#strips'); wrap.innerHTML = '';
+  const t = TABS.find(x => x.id===tab);
+  t.types.forEach((type, gi) => {
+    if (gi>0) { const sep=document.createElement('div'); sep.className='group-sep'; wrap.appendChild(sep); }
+    const info = typeInfo(type);
+    for (let c=1;c<=info.count;c++) wrap.appendChild(makeStrip(type, c, info.label + (info.count>1?c:'')));
+  });
+  const master = $('#master'); master.innerHTML = '';
+  if (sendMix) master.appendChild(makeStrip('Mix', sendMix, 'MIX '+sendMix, true));
+  else master.appendChild(makeStrip('St', 1, 'ST', true));
+  for (const key in strips) { const [type,ch]=key.split(':'); refresh(type, Number(ch)); }
+  requestAnimationFrame(()=>{ document.querySelectorAll('.meter').forEach(m => m.style.setProperty('--mh', m.clientHeight+'px')); });
+}
+
+function makeStrip(type, ch, label, master){
+  const id = type+':'+ch;
+  const el = document.createElement('div'); el.className = 'strip' + (master ? ' wide':'');
+  const info = typeInfo(type);
+  el.innerHTML = `
+    <button class="nm"><span class="n"></span><small>${label}</small></button>
+    ${type==='InCh' && S.eqSupported ? '<button class="eqb">EQ</button>' : ''}
+    ${info.pan ? '<div class="pan"><input type="range" min="-63" max="63" step="1" value="0"><span class="pv">C</span></div>' : '<div class="pan" style="visibility:hidden"><input type="range" disabled><span>C</span></div>'}
+    <button class="mute"></button>
+    <div class="fm">
+      <div class="fader"><div class="travel"><div class="rail"></div><div class="knob"></div>
+        ${TICKS.map(([db,l]) => `<span class="tick ${db===0?'zero':''}" style="bottom:${dbToPos(db)*100}%">${l}</span>`).join('')}
+      </div></div>
+      <div class="meter"><i></i></div>
+    </div>
+    <div class="db">-∞</div>`;
+  const parts = {
+    el, name: el.querySelector('.n'), nm: el.querySelector('.nm'), mute: el.querySelector('.mute'),
+    fader: el.querySelector('.fader'), travel: el.querySelector('.travel'), knob: el.querySelector('.knob'),
+    db: el.querySelector('.db'), pan: el.querySelector('.pan input'), pv: el.querySelector('.pv'), meter: el.querySelector('.meter i'),
+  };
+  strips[id] = parts; meterEls[id] = parts.meter;
+  const sendMode = () => sendMix && hasSends(type);
+
+  parts.nm.onclick = () => openEdit(type, ch);
+  const eqBtn = el.querySelector('.eqb'); if (eqBtn) eqBtn.onclick = () => openEq(ch);
+  parts.mute.onclick = () => {
+    const v = curVals(type, ch);
+    if (sendMode()) setParam(type, ch, 'sendOn', sendMix, v.on ? 0 : 1, true);
+    else setParam(type, ch, 'on', undefined, v.on ? 0 : 1, true);
+  };
+  if (parts.pan && info.pan) {
+    parts.pan.oninput = () => setParam(type, ch, 'pan', undefined, Number(parts.pan.value));
+    parts.pan.ondblclick = () => { parts.pan.value = 0; setParam(type, ch, 'pan', undefined, 0, true); };
+  }
+  // fader interaction
+  let active = false;
+  const move = (e) => {
+    const r = parts.travel.getBoundingClientRect();
+    const p = 1 - (e.clientY - r.top) / r.height;
+    const level = posToLevel(p);
+    if (sendMode()) setParam(type, ch, 'sendLevel', sendMix, level); else setParam(type, ch, 'level', undefined, level);
+    drawFader(id, level);
+  };
+  parts.fader.addEventListener('pointerdown', (e) => {
+    active = true; dragging.add(id); parts.fader.classList.add('active');
+    parts.fader.setPointerCapture(e.pointerId); move(e);
+  });
+  parts.fader.addEventListener('pointermove', (e) => { if (active) move(e); });
+  const end = () => { if (!active) return; active = false; parts.fader.classList.remove('active'); flush(); setTimeout(()=>dragging.delete(id), 250); };
+  parts.fader.addEventListener('pointerup', end);
+  parts.fader.addEventListener('pointercancel', end);
+  parts.fader.addEventListener('dblclick', () => {
+    if (sendMode()) setParam(type, ch, 'sendLevel', sendMix, 0, true); else setParam(type, ch, 'level', undefined, 0, true);
+  });
+  return el;
+}
+
+function drawFader(id, level){
+  const p = strips[id]; if (!p) return;
+  p.knob.parentElement.parentElement.style.setProperty('--p', levelToPos(level));
+  p.knob.style.setProperty('--p', levelToPos(level));
+  p.db.textContent = levelText(level);
+}
+function refresh(type, ch){
+  const id = type+':'+ch, p = strips[id]; if (!p || !S) return;
+  const v = curVals(type, ch);
+  p.name.textContent = v.name;
+  p.nm.style.background = `var(--${v.color})`;
+  p.mute.textContent = v.send ? (v.on ? 'SEND' : 'OFF') : (v.on ? 'ON' : 'MUTE');
+  p.mute.className = 'mute ' + (v.on ? 'live' : 'muted');
+  if (v.send && !v.on) p.mute.className = 'mute';
+  if (!dragging.has(id)) drawFader(id, v.level);
+  if (p.pan) {
+    p.pan.value = v.pan;
+    if (p.pv) p.pv.textContent = v.pan === 0 ? 'C' : (v.pan < 0 ? 'L'+(-v.pan) : 'R'+v.pan);
+  }
+  p.el.style.opacity = v.on ? 1 : .72;
+}
+function drawMeters(m){
+  for (const id in meterEls) {
+    const [type, ch] = id.split(':'); const arr = m[type]; if (!arr) continue;
+    const v = arr[Number(ch)-1]; if (v === undefined) continue;
+    meterEls[id].style.transform = `scaleY(${v})`;
+  }
+}
+
+// ---------- edit dialog ----------
+let editTarget = null, editColor = 'Blue';
+function openEdit(type, ch){
+  editTarget = { type, ch };
+  const c = S.state.ch[type+':'+ch];
+  $('#editName').value = c.name; editColor = c.color;
+  const box = $('#editColors'); box.innerHTML = '';
+  S.colors.forEach(col => {
+    const b = document.createElement('button'); b.className = 'sw' + (col===editColor?' sel':''); b.style.background = `var(--${col})`; b.title = col;
+    b.onclick = () => { editColor = col; box.querySelectorAll('.sw').forEach(x=>x.classList.remove('sel')); b.classList.add('sel'); };
+    box.appendChild(b);
+  });
+  $('#editDlg').showModal();
+}
+$('#editCancel').onclick = () => $('#editDlg').close();
+$('#editSave').onclick = () => {
+  const { type, ch } = editTarget;
+  const name = $('#editName').value.slice(0,8);
+  setParam(type, ch, 'name', undefined, name, true);
+  setParam(type, ch, 'color', undefined, editColor, true);
+  $('#editDlg').close();
+};
+
+// ---------- menu ----------
+let wantMode = 'sim';
+function updateConnUI(){
+  wantMode = S.mode;
+  $('#modeSim').classList.toggle('on', wantMode==='sim');
+  $('#modeReal').classList.toggle('on', wantMode==='real');
+  if (S.host && !$('#ipInput').value) $('#ipInput').value = S.host;
+  const ms = $('#modelSel'); ms.innerHTML = '';
+  for (const k in S.models) { const o = document.createElement('option'); o.value = k; o.textContent = S.models[k]; ms.appendChild(o); }
+  ms.value = S.model; $('#sceneNum').max = S.sceneMax;
+  $('#connHint').textContent = S.mode === 'real' ? 'Connected via UDP' : '';
+}
+$('#menuBtn').onclick = () => { $('#menuDlg').showModal(); };
+$('#menuClose').onclick = () => $('#menuDlg').close();
+$('#modeSim').onclick = () => { wantMode='sim'; $('#modeSim').classList.add('on'); $('#modeReal').classList.remove('on'); };
+$('#modeReal').onclick = () => { wantMode='real'; $('#modeReal').classList.add('on'); $('#modeSim').classList.remove('on'); };
+$('#connectBtn').onclick = () => {
+  const host = $('#ipInput').value.trim();
+  if (wantMode==='real' && !host) { $('#connHint').textContent = 'Enter the mixer IP first'; return; }
+  send({ t:'connect', mode:wantMode, host, model: $('#modelSel').value });
+  $('#connHint').textContent = wantMode==='real' ? 'Requesting current mixer state…' : 'Simulator started';
+  if (sendMix) setTimeout(()=>send({t:'needSends', mix:sendMix}), 800);
+};
+$('#sceneBtn').onclick = () => { const n = Number($('#sceneNum').value); if (n>=0 && n<=S.sceneMax) send({ t:'scene', n }); };
+function drawMg(){
+  const box = $('#mgs'); box.innerHTML = '';
+  box.previousElementSibling.style.display = S.muteGroups ? '' : 'none';
+  for (let g=1; g<=S.muteGroups; g++){
+    const b = document.createElement('button'); b.textContent = 'MG'+g;
+    const on = S.state.mg[g-1]; b.className = on ? 'on' : '';
+    b.onclick = () => send({ t:'mg', g, value: S.state.mg[g-1] ? 0 : 1 });
+    box.appendChild(b);
+  }
+}
+function addLog(line){
+  const log = $('#log'); const d = document.createElement('div'); d.className = line.dir;
+  d.textContent = (line.dir==='in'?'← ':line.dir==='out'?'→ ':'! ') + line.text;
+  log.appendChild(d); while (log.children.length > 80) log.removeChild(log.firstChild);
+  log.scrollTop = log.scrollHeight;
+}
+
+// ================= EQ editor =================
+const FMIN=20, FMAX=20000, GRANGE=20, FS=48000;
+let eqCh=1, eqSel=1, eqDrag=null;
+const cv = $('#eqCv'), cx = cv.getContext('2d');
+const E = () => S.state.eq[eqCh];
+const hz = (raw) => raw/10, gdb = (raw) => raw/100, qv = (raw) => raw/1000;
+
+function eqSend(k, value, now){
+  E()[k] = value;
+  pend['eq:'+eqCh+':'+k] = { t:'eq', ch:eqCh, k, value };
+  if (now) flush();
+  eqUI(); eqDraw();
+}
+function eqIncoming(m){
+  if (!S.state.eq[m.ch]) return;
+  S.state.eq[m.ch][m.k] = m.value;
+  if ($('#eqDlg').open && m.ch === eqCh && !eqDrag) { eqUI(); eqDraw(); }
+}
+function eqNote(){
+  const n = $('#eqNote'); if (!n || !S) return;
+  const isRcp = S.proto === 'rcp';
+  const bank = $('#eqA'), type = $('#eqType'), bankB = $('#eqB');
+  [bank, bankB, type].forEach(e => e.style.display = isRcp ? 'none' : '');
+  if (!S.eqExperimental) { n.style.display = 'none'; return; }
+  n.style.display = '';
+  if (S.eqProbe === 'ok') { n.className = 'eqnote good'; n.textContent = 'EQ detected: this console answered the EQ commands. Experimental on CL/QL, so verify against the console.'; }
+  else if (S.eqProbe === 'unsupported') { n.className = 'eqnote bad'; n.textContent = 'This console rejected the EQ commands (CL/QL do not expose EQ over this protocol on some firmware). Changes here will NOT reach the console.'; }
+  else if (S.eqProbe === 'sim') { n.className = 'eqnote warn'; n.textContent = 'Simulator: EQ on CL/QL is experimental and is only checked against the real console when connected.'; }
+  else { n.className = 'eqnote warn'; n.textContent = 'Checking whether this console accepts EQ commands…'; }
+}
+function openEq(ch){ eqNote(); eqCh = ch; eqSel = 1; send({ t:'needEq', ch }); $('#eqDlg').showModal(); buildNodeBtns(); eqUI(); requestAnimationFrame(()=>{ eqResize(); eqDraw(); }); }
+$('#eqClose').onclick = () => $('#eqDlg').close();
+$('#eqPrev').onclick = () => { eqCh = eqCh>1 ? eqCh-1 : chCount(); send({t:'needEq',ch:eqCh}); eqUI(); eqDraw(); };
+$('#eqNext').onclick = () => { eqCh = eqCh<chCount() ? eqCh+1 : 1; send({t:'needEq',ch:eqCh}); eqUI(); eqDraw(); };
+$('#eqHpf').onclick = () => eqSend('hpf.on', E()['hpf.on']?0:1, true);
+$('#eqLpf').onclick = () => eqSend('lpf.on', E()['lpf.on']?0:1, true);
+$('#eqOn').onclick = () => eqSend('on', E().on?0:1, true);
+$('#eqA').onclick = () => eqSend('bank', 0, true);
+$('#eqB').onclick = () => eqSend('bank', 1, true);
+$('#eqType').onchange = (e) => eqSend('type', e.target.value, true);
+
+function buildNodeBtns(){
+  const box = $('#eqNodes'); box.innerHTML = '';
+  ['hp',1,2,3,4,'lp'].forEach(n => {
+    const b = document.createElement('button'); b.textContent = n==='hp'?'HP':n==='lp'?'LP':n; b.dataset.n = n;
+    b.onclick = () => { eqSel = n; eqUI(); eqDraw(); };
+    box.appendChild(b);
+  });
+}
+function selKeys(){ // raw keys for selected node
+  if (eqSel==='hp') return { freq:'hpf.freq', slope:'hpf.slope', on:'hpf.on' };
+  if (eqSel==='lp') return { freq:'lpf.freq', slope:'lpf.slope', on:'lpf.on' };
+  return { freq:`b${eqSel}.freq`, gain:`b${eqSel}.gain`, q:`b${eqSel}.q`, byp:`b${eqSel}.bypass` };
+}
+function eqUI(){
+  const e = E(), c = S.state.ch['InCh:'+eqCh];
+  $('#eqTitle').textContent = 'EQ';
+  $('#eqSub').textContent = `CH${eqCh} · ${c.name}`;
+  $('#eqHpf').classList.toggle('on', !!e['hpf.on']);
+  $('#eqLpf').classList.toggle('on', !!e['lpf.on']);
+  $('#eqOn').classList.toggle('on', !!e.on);
+  $('#eqA').classList.toggle('on', e.bank===0); $('#eqB').classList.toggle('on', e.bank===1);
+  $('#eqType').value = e.type;
+  document.querySelectorAll('#eqNodes button').forEach(b => b.classList.toggle('sel', String(b.dataset.n)===String(eqSel)));
+  const k = selKeys(), isF = eqSel==='hp'||eqSel==='lp';
+  $('#eqNodeName').textContent = eqSel==='hp'?'HPF':eqSel==='lp'?'LPF':'Band '+eqSel;
+  if (document.activeElement !== $('#eqFreq')) $('#eqFreq').value = +hz(e[k.freq]).toFixed(1);
+  $('#gGain').style.display = $('#gQ').style.display = $('#gByp').style.display = isF ? 'none':'';
+  $('#gSlope').style.display = isF ? '' : 'none';
+  $('#gShelf').style.display = (eqSel===1||eqSel===4) ? '' : 'none';
+  if (!isF){
+    if (document.activeElement !== $('#eqGain')) $('#eqGain').value = +gdb(e[k.gain]).toFixed(2);
+    if (document.activeElement !== $('#eqQ')) $('#eqQ').value = +qv(e[k.q]).toFixed(2);
+    $('#eqByp').textContent = e[k.byp] ? 'Bypassed' : 'Active';
+    $('#eqByp').classList.toggle('on', !e[k.byp]);
+    const sh = eqSel===1 ? e.lowShelf : e.highShelf;
+    $('#eqShelf').textContent = sh ? 'Shelf' : 'Bell'; $('#eqShelf').classList.toggle('on', !!sh);
+  } else {
+    const box = $('#eqSlopes'); box.innerHTML = '';
+    (eqSel==='hp' ? [6,12,18,24] : [6,12]).forEach(sl => {
+      const b = document.createElement('button'); b.textContent = '-'+sl+'dB'; b.className = e[k.slope]===sl?'on':'';
+      b.onclick = () => eqSend(k.slope, sl, true); box.appendChild(b);
+    });
+  }
+}
+$('#eqFreq').onchange = (ev) => { const k = selKeys(); eqSend(k.freq, Math.round(Math.max(20,Math.min(20000,Number(ev.target.value)))*10), true); };
+$('#eqGain').onchange = (ev) => { const k = selKeys(); eqSend(k.gain, Math.round(Math.max(-18,Math.min(18,Number(ev.target.value)))*100), true); };
+$('#eqQ').onchange = (ev) => { const k = selKeys(); eqSend(k.q, Math.round(Math.max(0.1,Math.min(16,Number(ev.target.value)))*1000), true); };
+$('#eqByp').onclick = () => { const k = selKeys(); eqSend(k.byp, E()[k.byp]?0:1, true); };
+$('#eqShelf').onclick = () => { const key = eqSel===1?'lowShelf':'highShelf'; eqSend(key, E()[key]?0:1, true); };
+$('#eqReset').onclick = () => { const k = selKeys(); if (eqSel==='hp'||eqSel==='lp') eqSend(k.on, 0, true); else { eqSend(k.gain, 0, true); eqSend(k.q, 1000, true); } };
+
+// ---- DSP: magnitude response in dB ----
+function biquadMag(b0,b1,b2,a0,a1,a2,f){
+  const w = 2*Math.PI*f/FS, c1=Math.cos(w), c2=Math.cos(2*w);
+  const num = b0*b0+b1*b1+b2*b2+2*(b0*b1+b1*b2)*c1+2*b0*b2*c2;
+  const den = a0*a0+a1*a1+a2*a2+2*(a0*a1+a1*a2)*c1+2*a0*a2*c2;
+  return 10*Math.log10(Math.max(1e-12,num/den));
+}
+function bandDb(kind, f0, gainDb, Q, f){
+  const A = Math.pow(10, gainDb/40), w0 = 2*Math.PI*f0/FS, cw = Math.cos(w0), sw = Math.sin(w0), al = sw/(2*Q);
+  if (kind==='peak') return biquadMag(1+al*A, -2*cw, 1-al*A, 1+al/A, -2*cw, 1-al/A, f);
+  const sA = 2*Math.sqrt(A)*al;
+  if (kind==='low') return biquadMag(A*((A+1)-(A-1)*cw+sA), 2*A*((A-1)-(A+1)*cw), A*((A+1)-(A-1)*cw-sA), (A+1)+(A-1)*cw+sA, -2*((A-1)+(A+1)*cw), (A+1)+(A-1)*cw-sA, f);
+  return biquadMag(A*((A+1)+(A-1)*cw+sA), -2*A*((A-1)+(A+1)*cw), A*((A+1)+(A-1)*cw-sA), (A+1)-(A-1)*cw+sA, 2*((A-1)-(A+1)*cw), (A+1)-(A-1)*cw-sA, f);
+}
+function responseDb(f){
+  const e = E(); let db = 0;
+  if (e['hpf.on']) db += -10*Math.log10(1+Math.pow(hz(e['hpf.freq'])/f, 2*e['hpf.slope']/6));
+  if (e['lpf.on']) db += -10*Math.log10(1+Math.pow(f/hz(e['lpf.freq']), 2*e['lpf.slope']/6));
+  for (let b=1;b<=4;b++){
+    if (e[`b${b}.bypass`]) continue;
+    const g = gdb(e[`b${b}.gain`]); if (!g) continue;
+    const kind = b===1 && e.lowShelf ? 'low' : b===4 && e.highShelf ? 'high' : 'peak';
+    db += bandDb(kind, hz(e[`b${b}.freq`]), g, qv(e[`b${b}.q`]), f);
+  }
+  return db;
+}
+
+// ---- drawing ----
+let W=0,H=0,DPR=1;
+function eqResize(){ DPR = window.devicePixelRatio||1; const r = cv.getBoundingClientRect(); W=r.width; H=r.height; cv.width=W*DPR; cv.height=H*DPR; }
+window.addEventListener('resize', ()=>{ if ($('#eqDlg').open){ eqResize(); eqDraw(); } });
+const fx = (f) => 44 + (Math.log(f/FMIN)/Math.log(FMAX/FMIN))*(W-56);
+const xf = (x) => FMIN*Math.pow(FMAX/FMIN, (x-44)/(W-56));
+const gy = (g) => 10 + (1-(g+GRANGE)/(2*GRANGE))*(H-34);
+const yg = (y) => (1-(y-10)/(H-34))*2*GRANGE-GRANGE;
+function nodePos(n){
+  const e = E();
+  if (n==='hp') return [fx(hz(e['hpf.freq'])), gy(-GRANGE+2)];
+  if (n==='lp') return [fx(hz(e['lpf.freq'])), gy(-GRANGE+2)];
+  return [fx(hz(e[`b${n}.freq`])), gy(gdb(e[`b${n}.gain`]))];
+}
+function eqDraw(){
+  if (!W) return; const e = E();
+  cx.setTransform(DPR,0,0,DPR,0,0); cx.clearRect(0,0,W,H);
+  cx.fillStyle='#15181d'; cx.fillRect(0,0,W,H);
+  cx.font='11px system-ui'; cx.textBaseline='middle';
+  // grid
+  for (let g=-GRANGE; g<=GRANGE; g+=5){ cx.strokeStyle = g===0 ? '#e6edf3' : '#3a4350'; cx.lineWidth = g===0?1.2:1; cx.setLineDash(g===0?[]:[3,4]);
+    cx.beginPath(); cx.moveTo(44,gy(g)); cx.lineTo(W-12,gy(g)); cx.stroke(); cx.fillStyle='#8b97a5'; cx.textAlign='right'; cx.fillText(Math.abs(g), 38, gy(g)); }
+  const fl=[20,50,100,200,500,1000,2000,5000,10000,20000];
+  fl.forEach(f => { cx.strokeStyle='#3a4350'; cx.setLineDash([3,4]); cx.lineWidth=1; cx.beginPath(); cx.moveTo(fx(f),10); cx.lineTo(fx(f),H-24); cx.stroke();
+    cx.fillStyle='#8b97a5'; cx.textAlign='center'; cx.fillText(f>=1000?(f/1000)+'k':f, fx(f), H-12); });
+  cx.setLineDash([]);
+  // curve
+  const on = !!e.on, y0 = gy(0);
+  cx.beginPath(); const pts = [];
+  for (let x=44; x<=W-12; x+=2){ const d = Math.max(-GRANGE, Math.min(GRANGE, responseDb(xf(x)))); pts.push([x, gy(d)]); }
+  pts.forEach(([x,y],i)=> i?cx.lineTo(x,y):cx.moveTo(x,y));
+  cx.strokeStyle = on ? '#58e04a' : '#667'; cx.lineWidth = 3; cx.stroke();
+  cx.lineTo(W-12,y0); cx.lineTo(44,y0); cx.closePath(); cx.fillStyle = on ? 'rgba(60,200,40,.35)' : 'rgba(120,120,140,.2)'; cx.fill();
+  // nodes
+  ['hp',1,2,3,4,'lp'].forEach(n => {
+    const [x,y] = nodePos(n), sel = String(n)===String(eqSel);
+    const off = n==='hp' ? !e['hpf.on'] : n==='lp' ? !e['lpf.on'] : !!e[`b${n}.bypass`];
+    cx.beginPath(); cx.arc(x,y,sel?17:14,0,7); cx.fillStyle = off ? '#5b626b' : '#f2f2f2'; cx.fill();
+    cx.lineWidth = sel?3:1; cx.strokeStyle = sel ? '#4da3ff' : '#222'; cx.stroke();
+    cx.fillStyle='#111'; cx.font='bold 12px system-ui'; cx.textAlign='center'; cx.fillText(n==='hp'?'HP':n==='lp'?'LP':n, x, y+1);
+  });
+}
+function evPos(ev){ const r = cv.getBoundingClientRect(); return [ev.clientX-r.left, ev.clientY-r.top]; }
+cv.addEventListener('pointerdown', (ev) => {
+  const [px,py] = evPos(ev); let best=null, bd=1e9;
+  ['hp',1,2,3,4,'lp'].forEach(n => { const [x,y]=nodePos(n); const d=Math.hypot(x-px,y-py); if (d<bd){bd=d;best=n;} });
+  if (bd > 28) return;
+  eqSel = best; eqDrag = best; cv.setPointerCapture(ev.pointerId);
+  // touching a disabled filter node enables it
+  if (best==='hp' && !E()['hpf.on']) eqSend('hpf.on',1,true);
+  if (best==='lp' && !E()['lpf.on']) eqSend('lpf.on',1,true);
+  eqUI(); eqDraw();
+});
+cv.addEventListener('pointermove', (ev) => {
+  if (eqDrag===null) return;
+  const [px,py] = evPos(ev); const k = selKeys();
+  const f = Math.max(20, Math.min(20000, xf(px)));
+  E()[k.freq] = Math.round(f*10); pend['eq:'+eqCh+':'+k.freq] = { t:'eq', ch:eqCh, k:k.freq, value:E()[k.freq] };
+  if (eqDrag!=='hp' && eqDrag!=='lp'){
+    const g = Math.max(-18, Math.min(18, yg(py)));
+    E()[k.gain] = Math.round(g*20)*5; pend['eq:'+eqCh+':'+k.gain] = { t:'eq', ch:eqCh, k:k.gain, value:E()[k.gain] };
+  }
+  eqUI(); eqDraw();
+});
+const eqEnd = () => { if (eqDrag!==null){ eqDrag=null; flush(); } };
+cv.addEventListener('pointerup', eqEnd); cv.addEventListener('pointercancel', eqEnd);
+cv.addEventListener('wheel', (ev) => { // wheel over a band changes Q
+  if (typeof eqSel!=='number') return; ev.preventDefault();
+  const k = selKeys(); const q = Math.max(100, Math.min(16000, E()[k.q]*(ev.deltaY<0?1.1:1/1.1)));
+  eqSend(k.q, Math.round(q), false);
+}, { passive:false });
+
+connectWS();
+</script>
+</body>
+</html>
