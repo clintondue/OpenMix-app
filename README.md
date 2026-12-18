@@ -89,6 +89,13 @@ QSC publishes no control API. This driver follows the community's Touchmix-Reviv
 ## Not supported
 - **QSC TouchMix-8 / TouchMix-30**: QSC states TouchMix has no API; only the TouchMix-16 is covered (below).
 
+
+## Yamaha RIVAGE PM and TF, Behringer
+- **RIVAGE PM10 / PM7 / PM5 / DSP-RX-EX**: Yamaha's official RIVAGE PM OSC spec (same addresses as the DM series, UDP 49900), including the EQ (4 bands, HPF/LPF). The spec only has "set", no query, so faders shown here may not follow the console.
+- **TF5 / TF3 / TF1 / TF-RACK**: RCP over TCP like CL/QL. Only input-channel commands are documented (fader, on, name, pan, mix sends). EQ is probed on connect like CL/QL and may be rejected. TF-RACK counts are assumed equal to the TF5. No scenes.
+- **Behringer X32 family and XR18 / XR16 / XR12 (X AIR)**: same OSC protocol as the Midas M32 / MR18 (UDP 10023 / 10024), including the EQ.
+- **Not built**: Soundcraft (Ui / Si / Vi), PreSonus StudioLive and Avid VENUE S6L. Avid's OSC address list is not public, and I could not get a reliable protocol description for the Soundcraft and PreSonus network protocols. Send the protocol document and I can add them.
+
 ## Notes
 - Channel counts come from the MODELS table at the top of server.js; add your console there.
 - DM3 spec writes addresses as .../<X>/<Y> (Y=1 when unused). If your console wants a single index, run with OSC_APPEND_Y=0.
@@ -101,7 +108,7 @@ QSC publishes no control API. This driver follows the community's Touchmix-Reviv
 - Not included: dynamics, HA gain, solo/cue, real meters.
 
 ## Mac app
-Prebuilt (unsigned): OpenMix-1.1.3-arm64-mac.zip (Apple Silicon: M1/M2/M3/M4) or OpenMix-1.1.3-mac.zip (Intel).
+Prebuilt (unsigned): OpenMix-1.2.0-arm64-mac.zip (Apple Silicon: M1/M2/M3/M4) or OpenMix-1.2.0-mac.zip (Intel).
 Check yours with:  uname -m   (arm64 = Apple Silicon, x86_64 = Intel)
 1. Unzip, drag OpenMix.app to Applications.
 2. The app is not signed by Apple, so run once in Terminal:
@@ -113,7 +120,7 @@ Build it yourself on a Mac:  npm install  then  npm run dist   (output in dist/)
 Run without packaging:       npm run app
 
 ## Windows app
-Prebuilt (unsigned, 64-bit): OpenMix-1.1.3-win.zip
+Prebuilt (unsigned, 64-bit): OpenMix-1.2.0-win.zip
 1. Right-click the zip > Extract All, put the folder anywhere (e.g. C:\OpenMix).
 2. Double-click OpenMix.exe. Windows SmartScreen may say "Windows protected your PC": click "More info" then "Run anyway".
 3. When Windows Firewall asks, tick "Private networks" and click Allow, otherwise it cannot reach the mixer or serve phones/tablets.

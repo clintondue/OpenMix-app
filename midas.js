@@ -28,6 +28,14 @@ const MODELS = {
     sendTypes: ['InCh', 'StInCh', 'FxRtnCh'], panTypes: ['InCh', 'StInCh', 'FxRtnCh'] },
 };
 MODELS.MR12.note = MODELS.MR18.note;
+// Behringer uses the same OSC protocol (X32 / X AIR), so these share the Midas drivers. Keys start with B_ (shown under Behringer).
+Object.assign(MODELS, {
+  B_X32:  { ...MODELS.M32,  label: 'Behringer X32 / X32 Rack / Compact / Producer / Core', note: 'Behringer X32 family: X32 OSC on UDP 10023, no setup needed beyond being on the same network. ST IN = Aux In 1-8. Fader law assumed from the X32 protocol.' },
+  B_XR18: { ...MODELS.MR18, label: 'Behringer XR18 / X18', note: 'Behringer X AIR (XR18 / XR16 / XR12): OSC on UDP 10024. Connect the rack by Wi-Fi or Ethernet and enter its IP. ST IN = the aux/USB return.' },
+  B_XR16: { ...MODELS.MR18, label: 'Behringer XR16', inch: 16, note: undefined },
+  B_XR12: { ...MODELS.MR12, label: 'Behringer XR12', note: undefined },
+});
+MODELS.B_XR16.note = MODELS.B_XR12.note = MODELS.B_XR18.note;
 
 // EQ (input channels): X32 / X AIR OSC, 4 bands. Normalised 0..1 floats: freq = 20*1000^x Hz, gain = -15 + 30x dB, Q = 10*0.03^x (10 .. 0.3), HPF = 20*20^x Hz (20..400).
 // Raw units as the OpenMix EQ editor: freq Hz*10, gain dB*100, Q*1000.

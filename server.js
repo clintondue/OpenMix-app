@@ -35,6 +35,15 @@ const MODELS = {
   DM7:  { label: 'DM7 (120 ch)',          inch: 120, stin: 0, fxrtn: 0, mix: 48, mtrx: 12, fx: 0, st: 2, mg: 12, scene: 'str', sceneMax: 499 },
   DM7C: { label: 'DM7 Compact (72 ch)',   inch: 72,  stin: 0, fxrtn: 0, mix: 48, mtrx: 12, fx: 0, st: 2, mg: 12, scene: 'str', sceneMax: 499 },
 };
+// RIVAGE PM: Yamaha "RIVAGE PM OSC Specifications" v1.02 (same OSC addresses as the DM series, UDP 49900). Counts from that spec.
+// The spec lists only "set" (no query), so the console may not report its state back to OpenMix.
+Object.assign(MODELS, {
+  PM10: { label: 'RIVAGE PM10 (DSP-R10, 144 ch)',            inch: 144, stin: 0, fxrtn: 0, mix: 72, mtrx: 36, fx: 0, st: 2, mg: 12, scene: 'str', sceneMax: 999, note: 'RIVAGE PM: OSC over UDP 49900; set the console\'s OSC/remote device to this computer. Yamaha\'s OSC spec only has "set", so fader positions shown here may not follow the console.' },
+  PM7:  { label: 'RIVAGE PM7 (CSD-R7, 144 ch)',              inch: 144, stin: 0, fxrtn: 0, mix: 60, mtrx: 36, fx: 0, st: 2, mg: 12, scene: 'str', sceneMax: 999 },
+  PM5:  { label: 'RIVAGE PM5 / PM3 (DSP-RX, 120 ch)',        inch: 120, stin: 0, fxrtn: 0, mix: 48, mtrx: 24, fx: 0, st: 2, mg: 12, scene: 'str', sceneMax: 999 },
+  PMEX: { label: 'RIVAGE DSP-RX-EX (288 ch)',                inch: 288, stin: 0, fxrtn: 0, mix: 72, mtrx: 36, fx: 0, st: 2, mg: 12, scene: 'str', sceneMax: 999 },
+});
+for (const k of ['PM7', 'PM5', 'PMEX']) MODELS[k].note = MODELS.PM10.note;
 // CL / QL: RCP over TCP. Counts from Yamaha's CL and QL specs pages (CL5 72+8, CL3 64+8, CL1 48+8, QL5 64+8, QL1 32+8).
 // Yamaha's pages leave the CL3/CL1/QL1 bus counts blank; they are assumed equal to CL5/QL5 (CL: 24 mix, 8 matrix; QL: 16 mix, 8 matrix).
 // 'st' = Stereo + Mono master. Mute groups: address unverified, so mg: 0.
@@ -47,6 +56,15 @@ Object.assign(MODELS, {
   CL1: { ...RCP, label: 'CL1 (48+8 ch)', inch: 48, mix: 24 },
   QL5: { ...RCP, label: 'QL5 (64+8 ch)', inch: 64, mix: 16 },
   QL1: { ...RCP, label: 'QL1 (32+8 ch)', inch: 32, mix: 16 },
+});
+// Yamaha TF: RCP over TCP like CL/QL. Channel counts from Yamaha's TF specs page (matrix, ST IN and FX return are not addressed here). TF-RACK counts are assumed equal to the TF5.
+// Only the input channel paths are documented for TF (fader, on, label, pan, mix sends); EQ is probed on connect like CL/QL. Scenes are left out (unverified).
+const TF = { proto: 'rcp', eq: 'experimental', colors: RCP_COLORS, scene: 'rcp', sceneMax: 0, stin: 0, fxrtn: 0, mtrx: 0, fx: 0, st: 1, mg: 0, mix: 20 };
+Object.assign(MODELS, {
+  TF5:    { ...TF, label: 'TF5 (40 ch)', inch: 40 },
+  TF3:    { ...TF, label: 'TF3 (40 ch)', inch: 40 },
+  TF1:    { ...TF, label: 'TF1 (32 ch)', inch: 32 },
+  TFRACK: { ...TF, label: 'TF-RACK (40 ch)', inch: 40 },
 });
 function buildTypes(m) {
   const midi = ['midi', 'digico', 'xosc', 'tm'].includes(m.proto);
@@ -66,7 +84,7 @@ function buildTypes(m) {
 Object.assign(MODELS, AH.MODELS, DG.MODELS, MX.MODELS, TM.MODELS);
 const BRANDS = {};                                     // model key -> brand name (shown in the first dropdown)
 for (const k of Object.keys(MODELS)) BRANDS[k] = 'Yamaha';
-for (const [brand, mod] of [['Allen & Heath', AH], ['DiGiCo', DG], ['Midas', MX], ['QSC', TM]]) for (const k of Object.keys(mod.MODELS)) BRANDS[k] = brand;
+for (const [brand, mod] of [['Allen & Heath', AH], ['DiGiCo', DG], ['Midas', MX], ['QSC', TM]]) for (const k of Object.keys(mod.MODELS)) BRANDS[k] = (brand === 'Midas' && k.startsWith('B_')) ? 'Behringer' : brand;
 let modelName = (process.env.MODEL || 'DM3').toUpperCase();
 if (!MODELS[modelName]) modelName = 'DM3';
 let TYPES = buildTypes(MODELS[modelName]);
