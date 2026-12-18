@@ -1,0 +1,3 @@
+d5573bc1dc0135993a32c5cbddf49ae5ddd53589a97d64a9c76cddb58d1d8822  OpenMix-1.0.0-arm64-mac.zip
+de8d2d1b7083d46fbae614168bd47b5fb60eafb2b9a76d6bf67b2d699c124458  OpenMix-1.0.0-mac.zip
+84a70c4b183c36e270c4d8377e8ede315f27b370bffafe16b1b632fc1d02cb62  OpenMix-1.0.0-win.zip
